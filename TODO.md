@@ -1,51 +1,31 @@
-# 동네축제 (local-festival-hub) 향후 로드맵 & 개발 할 일 (TODO)
+# 동네축제 (local-festival-hub) 완료 현황 및 향후 확장 과제
 
-본 MVP 프로젝트는 안정적인 **제보-검수-배포** 흐름 및 다차원 검색/정렬을 완성한 최적의 프로토타입입니다. 향후 프로덕션급 서비스로 확장할 때 구현해야 할 핵심 스펙과 가이드를 정리해 둡니다.
+## ✅ 구현 및 정비 완료 항목
 
----
-
-## 🗺️ 1. 실물 지도 SDK 연동 (Kakao / Naver Map)
-- **목표:** 현재의 3D 뷰어 카드 `FestivalMapPlaceholder.tsx` 대신, 네이티브 웹 지도 스크립트를 주입하여 실제 위치에 핀을 꼽고 마커를 표시합니다.
-- **개발 단계:**
-  1. 각 지도 플랫폼 개발자 콘솔에서 API Key 발급
-  2. `src/app/layout.tsx` 혹은 상세 페이지 내 `next/script`를 통해 카카오/네이버 지도 비동기 로드
-  3. `window.kakao.maps` 인스턴스를 활용해 주소 변환(Geocoding) 및 지도 렌더링 구현
-  ```ts
-  // 주소로 좌표를 검색합니다
-  geocoder.addressSearch(address, function(result, status) {
-    if (status === kakao.maps.services.Status.OK) {
-      var coords = new kakao.maps.LatLng(result[0].y, result[0].x);
-      // 지도의 중심을 결과값으로 받은 위치로 이동시킵니다
-      map.setCenter(coords);
-    }
-  });
-  ```
+- [x] **공공 API 및 AI 수집기 현행화**
+  - 폐기된 TourAPI `KorService1` (`http://`) 엔드포인트를 현행 `KorService2` (`https://apis.data.go.kr/B551011/KorService2/...`) 규격으로 교체 및 병렬 동시성 제한 적용
+  - 은퇴한 `gemini-1.5-flash` 모델을 `gemini-2.5-flash` (`GEMINI_MODEL` 오버라이드 지원) 및 `x-goog-api-key` 헤더 방식으로 교체
+  - KST(`Asia/Seoul`) 기준 동적 연도·날짜 파싱 적용으로 UTC 서버 환경에서의 날짜 오차 및 거부 버그 해결
+- [x] **관리자 인증 및 운영 제어판 완성 (`/admin`)**
+  - `ADMIN_PASSWORD` 기반 HMAC 세션 쿠키 로그인/로그아웃 및 운영 환경 미설정 시 자동 잠금 가드 적용
+  - Next.js 16 표준 `src/proxy.ts` 보안 헤더 및 `/admin` 캐시 방지 설정
+  - `NEEDS_REVIEW` 축제의 공개(`VERIFIED`)·숨김(`REJECTED`) 상태 전환, 신뢰도 점수 조정, 실시간 목록 갱신 구현
+- [x] **모바일 GPS '내 주변 축제' 및 상세 지도 연동**
+  - `Festival` 모델 `latitude`/`longitude` 마이그레이션 및 전국 17개 시도·시군구 좌표 리졸버 구축
+  - Haversine 공식 기반 내 주변 거리 계산·정렬 및 상세 페이지 OpenStreetMap 지도·주소 복사·카카오/네이버 길찾기 연동
+- [x] **데이터셋 현행화 및 서버리스 읽기 전용 안전장치**
+  - 대전 포함 전국 17개 광역자치단체 전체 커버리지 확보 및 2026 연말 ~ 2027 겨울 시즌 축제 데이터 확충
+  - 읽기 전용 파일시스템 배포 환경 자동 감지(`isDatabaseWritable()`)로 런타임 크래시 방지 및 정직한 안내 제공
+  - 헬스체크(`GET /api/health`) 및 보호된 배치 수집 라우트(`POST /api/cron/sync`) 추가
 
 ---
 
-## 🔐 2. 관리자 인증 및 보안 장벽 구성 (Next-Auth / Middleware)
-- **목표:** 일반인 누구나 접근할 수 있는 현재의 `/admin` 대시보드 진입을 차단하고, 실제 관리자 계정만 가드합니다.
-- **개발 단계:**
-  1. `next-auth` 또는 `authjs` 라이브러리 추가 설치
-  2. `src/middleware.ts` 파일을 생성하여 `/admin` 하위 경로로 진입하는 모든 요청에 대해 어드민 권한 세션 및 JWT 검사 가드 적용
-  ```ts
-  export { default } from "next-auth/middleware";
-  export const config = { matcher: ["/admin/:path*"] };
-  ```
+## 🔭 향후 선택적 확장 과제 (서버리스 영구 쓰기 전환 시)
 
----
-
-## 🕷️ 3. 실제 Collectors 크롤러 모듈 연동
-- **목표:** 현재 모사(Mock)되고 있는 4개 수집기 모듈에 크롤링 또는 공공 API 연동 코드를 탑재하여 대용량 배치를 돌립니다.
-- **개발 단계:**
-  1. `visitKoreaCollector.ts`: 공공데이터포털 관광 API에서 축제 정보 엔드포인트를 호출하고 한글 형태소 파서 연동
-  2. `newsCollector.ts`: `cheerio` 또는 `puppeteer`를 사용해 주요 지역 일간지의 행사 소식 칼럼 자동 정규식 파싱 탑재
-  3. `cron` 스케줄 또는 Next.js `Route Handlers`를 구축하여 일 1회 자동 배치 수집 가동
-
----
-
-## 🛰️ 4. 모바일 GPS 기반 '내 근처 축제' 거리 계산
-- **목표:** 모바일 기기의 현 위치(GPS 위경도) 정보를 브라우저 `navigator.geolocation` API로 수집하여 내 주변 반경 X km 이내의 행사를 찾습니다.
-- **개발 단계:**
-  1. DB 테이블에 위도(`latitude`) 및 경도(`longitude`) 수치 필드 추가
-  2. SQLite의 Haversine 공식 연동 또는 어플리케이션 레이어에서 지구 구면 삼각법 공식을 사용해 거리 연산 수행
+1. **외부 서버형 데이터베이스 연동 (Turso / libSQL 또는 PostgreSQL)**
+   - 현재 로컬·단일 서버(VPS/컨테이너)에서는 `prisma/dev.db`에 제보·승인·자동 수집이 영구 저장됩니다.
+   - Vercel 등 무상태 서버리스 플랫폼에서도 온라인 제보와 크롤링 결과를 영구 저장하려면 `@prisma/adapter-libsql`(Turso) 또는 PostgreSQL로 어댑터를 전환하면 됩니다.
+2. **네이티브 카카오맵 / 네이버 지도 JS SDK 핀 클러스터링**
+   - 현재 좌표 기반 OpenStreetMap 임베드와 카카오/네이버 외부 길찾기를 제공하며, 추후 전국 지도 위 마커 클러스터 뷰가 필요할 때 지도 API 키를 발급받아 확장할 수 있습니다.
+3. **제보 스팸 방지 (Rate Limiting)**
+   - 공개 트래픽 증가 시 IP 단위 요청 빈도 제한을 추가해 무분별한 자동 제보를 차단할 수 있습니다.

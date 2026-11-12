@@ -253,17 +253,26 @@ body {
     font-size: 16px !important;
   }
 
-  /* 모든 인터랙티브 요소 최소 터치 타겟 보장 */
-  button, a, [role="button"], label[for], input[type="checkbox"], input[type="radio"] {
-    min-height: 48px;
-    min-width: 48px;
+  /* 인터랙티브 버튼 요소 최소 터치 타겟 보장 */
+  button, [role="button"] {
+    min-height: 44px;
   }
 
-  /* 카드 내부 작은 아이콘 버튼은 적절히 유지 */
+  /* 카드 내부 작은 아이콘 요소는 적절히 유지 */
   .h-1, .w-1 {
     min-height: auto;
     min-width: auto;
   }
+}
+
+/* 모달 다이얼로그 배경 스크롤 체이닝 차단 */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
 }
 
 button:focus-visible,

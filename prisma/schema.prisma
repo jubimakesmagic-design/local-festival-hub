@@ -15,6 +15,8 @@ model Festival {
   description      String?
   region           String            // 예: "전남 나주시", "경기 가평군"
   address          String?           // 예: "영산강 둔치체육공원 일원"
+  latitude         Float?            // 위도 (예: 35.1587)
+  longitude        Float?            // 경도 (예: 129.1604)
   startDate        DateTime
   endDate          DateTime
   category         String            // 예: "FOOD", "CULTURE", "ART", "MUSIC", "NATURE", "OTHER"

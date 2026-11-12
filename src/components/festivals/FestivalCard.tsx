@@ -13,10 +13,12 @@ import {
   Eye,
   Info,
   MapPin,
-  PawPrint
+  Navigation,
+  PawPrint,
 } from "lucide-react";
 import { FestivalStatusBadge } from "./FestivalStatusBadge";
-import { isLikelyStockImage } from "@/lib/collectors/quality";
+import { isLikelyStockImage, normalizeUrl } from "@/lib/collectors/quality";
+import { formatKoreaDate } from "@/lib/dates";
 
 export interface FestivalCardProps {
   festival: {
@@ -39,21 +41,17 @@ export interface FestivalCardProps {
     views: number;
     status: string;
   };
+  distanceKm?: number | null;
 }
 
-export function FestivalCard({ festival }: FestivalCardProps) {
+export function FestivalCard({ festival, distanceKm }: FestivalCardProps) {
   const categoryLabels: Record<string, string> = {
     FOOD: "먹거리",
     NATURE: "자연/경관",
     CULTURE: "전통/문화",
     ART: "전시/예술",
     MUSIC: "공연/음악",
-    OTHER: "기타 행사"
-  };
-
-  const formatDate = (date: Date) => {
-    const d = new Date(date);
-    return `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, "0")}.${String(d.getDate()).padStart(2, "0")}`;
+    OTHER: "기타 행사",
   };
 
   const getTrustScoreTone = (score: number) => {
@@ -67,14 +65,22 @@ export function FestivalCard({ festival }: FestivalCardProps) {
   };
 
   const scoreTone = getTrustScoreTone(festival.trustScore);
-  const hasRealPoster = festival.imageUrl && !isLikelyStockImage(festival.imageUrl);
+  const hasRealPoster = Boolean(festival.imageUrl && !isLikelyStockImage(festival.imageUrl));
+  const safeOfficialUrl = normalizeUrl(festival.officialUrl);
   const formattedCategory = categoryLabels[festival.category] || festival.category;
   const features = [
     { enabled: festival.hasParking, icon: Car, label: "주차", title: "주차공간 제공" },
     { enabled: festival.hasShuttle, icon: Bus, label: "셔틀", title: "셔틀버스 운영" },
     { enabled: festival.isPetFriendly, icon: PawPrint, label: "반려동물", title: "반려동물 동반 가능" },
-    { enabled: festival.isChildFriendly, icon: Baby, label: "아이", title: "아이와 함께 추천" }
+    { enabled: festival.isChildFriendly, icon: Baby, label: "아이", title: "아이와 함께 추천" },
   ].filter((feature) => feature.enabled);
+
+  const formattedDistance =
+    typeof distanceKm === "number" && Number.isFinite(distanceKm)
+      ? distanceKm < 1
+        ? "1km 이내"
+        : `약 ${distanceKm < 10 ? distanceKm.toFixed(1) : Math.round(distanceKm)}km`
+      : null;
 
   return (
     <article className="group flex h-full flex-col overflow-hidden rounded-lg border border-border bg-card shadow-sm transition hover:-translate-y-0.5 hover:border-primary/35 hover:shadow-md">
@@ -111,6 +117,12 @@ export function FestivalCard({ festival }: FestivalCardProps) {
               <span>{festival.region}</span>
               <span className="h-1 w-1 rounded-full bg-border" />
               <span className="text-primary">{formattedCategory}</span>
+              {formattedDistance && (
+                <span className="inline-flex items-center gap-1 rounded-md bg-primary/10 px-2 py-0.5 text-xs font-semibold text-primary">
+                  <Navigation size={11} className="shrink-0" />
+                  <span>{formattedDistance}</span>
+                </span>
+              )}
             </div>
             {!hasRealPoster && (
               <div className="shrink-0">
@@ -133,7 +145,12 @@ export function FestivalCard({ festival }: FestivalCardProps) {
         {features.length > 0 && (
           <div className="mb-4 flex min-h-9 flex-wrap gap-2 border-y border-border py-3 text-muted-foreground">
             {features.map((feature) => (
-              <FeaturePill key={feature.label} icon={feature.icon} label={feature.label} title={feature.title} />
+              <FeaturePill
+                key={feature.label}
+                icon={feature.icon}
+                label={feature.label}
+                title={feature.title}
+              />
             ))}
           </div>
         )}
@@ -149,31 +166,40 @@ export function FestivalCard({ festival }: FestivalCardProps) {
             <span className={`font-semibold ${scoreTone.text}`}>{festival.trustScore}%</span>
           </div>
           <div className="h-1.5 w-full overflow-hidden rounded-full bg-secondary">
-            <div className={`h-full rounded-full transition-all duration-500 ${scoreTone.bar}`} style={{ width: `${festival.trustScore}%` }} />
+            <div
+              className={`h-full rounded-full transition-all duration-500 ${scoreTone.bar}`}
+              style={{ width: `${festival.trustScore}%` }}
+            />
           </div>
         </div>
 
         <div className="flex flex-col gap-2 border-t border-border pt-3 text-sm font-medium text-muted-foreground sm:flex-row sm:items-center sm:justify-between sm:gap-3">
           <span className="flex min-w-0 items-center gap-1 leading-snug">
             <Calendar size={16} className="shrink-0" />
-            <span>{formatDate(festival.startDate)} - {formatDate(festival.endDate)}</span>
+            <span>
+              {formatKoreaDate(festival.startDate, "dot")} - {formatKoreaDate(festival.endDate, "dot")}
+            </span>
           </span>
-          <span className="flex shrink-0 items-center gap-1">
+          <span className="flex shrink-0 items-center gap-1" title="조회수">
             <Eye size={15} className="shrink-0" />
             <span>{festival.views}</span>
           </span>
         </div>
 
-        <div className="grid grid-cols-[1fr_auto] gap-2 pt-4">
-          <Link href={`/festivals/${festival.id}`} className="press-button flex h-11 w-full items-center justify-center gap-2 rounded-lg text-sm font-semibold">
+        <div className={`grid gap-2 pt-4 ${safeOfficialUrl ? "grid-cols-[1fr_auto]" : "grid-cols-1"}`}>
+          <Link
+            href={`/festivals/${festival.id}`}
+            className="press-button flex h-11 w-full items-center justify-center gap-2 rounded-lg text-sm font-semibold"
+          >
             <span>상세 보기</span>
             <ArrowRight size={16} className="shrink-0" />
           </Link>
-          {festival.officialUrl && (
+          {safeOfficialUrl && (
             <a
-              href={festival.officialUrl}
+              href={safeOfficialUrl}
               target="_blank"
               rel="noreferrer"
+              aria-label={`${festival.name} 공식 사이트 열기`}
               className="flex h-11 w-11 items-center justify-center rounded-lg border border-border bg-background text-muted-foreground transition-colors hover:border-primary hover:text-primary"
               title="공식 사이트 열기"
             >
@@ -189,14 +215,17 @@ export function FestivalCard({ festival }: FestivalCardProps) {
 function FeaturePill({
   icon: Icon,
   label,
-  title
+  title,
 }: {
   icon: React.ComponentType<{ size?: number; className?: string }>;
   label: string;
   title: string;
 }) {
   return (
-    <div className="flex min-h-8 items-center gap-1.5 rounded-md bg-secondary px-2.5 py-1 text-xs font-medium" title={title}>
+    <div
+      className="flex min-h-8 items-center gap-1.5 rounded-md bg-secondary px-2.5 py-1 text-xs font-medium"
+      title={title}
+    >
       <Icon size={15} className="shrink-0 text-primary" />
       <span>{label}</span>
     </div>

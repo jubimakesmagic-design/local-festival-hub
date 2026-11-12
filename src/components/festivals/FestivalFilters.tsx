@@ -1,12 +1,15 @@
 // src/components/festivals/FestivalFilters.tsx
 "use client";
 
+import { useEffect, useId, useRef } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Check, RotateCcw, SlidersHorizontal, X } from "lucide-react";
 
 export function FestivalFilters() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const dialogTitleId = useId();
 
   // URL 쿼리 상태 파싱
   const currentRegion = searchParams.get("region") || "all";
@@ -17,7 +20,58 @@ export function FestivalFilters() {
   const hasShuttle = searchParams.get("shuttle") === "true";
   const isPetFriendly = searchParams.get("pet") === "true";
   const isChildFriendly = searchParams.get("child") === "true";
-  const currentProgress = searchParams.get("progress") || (hasDateRange ? "all" : "active");
+  const defaultProgress = hasDateRange ? "all" : "active";
+  const currentProgress = searchParams.get("progress") || defaultProgress;
+
+  const activeFilterCount = [
+    currentRegion !== "all",
+    currentCategory !== "all",
+    currentMonth !== "all",
+    currentProgress !== defaultProgress,
+    hasParking,
+    hasShuttle,
+    isPetFriendly,
+    isChildFriendly,
+  ].filter(Boolean).length;
+
+  // closedby 미지원 구형 브라우저용 바깥 영역 클릭(light-dismiss) 폴백
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog || "closedBy" in HTMLDialogElement.prototype) {
+      return;
+    }
+
+    let pointerDownOutside = false;
+
+    const isOutside = (e: PointerEvent) => {
+      const rect = dialog.getBoundingClientRect();
+      return (
+        e.clientX < rect.left ||
+        e.clientX > rect.right ||
+        e.clientY < rect.top ||
+        e.clientY > rect.bottom
+      );
+    };
+
+    const handlePointerDown = (e: PointerEvent) => {
+      pointerDownOutside = e.target === dialog && isOutside(e);
+    };
+
+    const handlePointerUp = (e: PointerEvent) => {
+      if (pointerDownOutside && e.target === dialog && isOutside(e)) {
+        dialog.close();
+      }
+      pointerDownOutside = false;
+    };
+
+    dialog.addEventListener("pointerdown", handlePointerDown);
+    dialog.addEventListener("pointerup", handlePointerUp);
+
+    return () => {
+      dialog.removeEventListener("pointerdown", handlePointerDown);
+      dialog.removeEventListener("pointerup", handlePointerUp);
+    };
+  }, []);
 
   const regions = [
     { value: "all", label: "전국 전체" },
@@ -37,7 +91,7 @@ export function FestivalFilters() {
     { value: "전남", label: "전라남도" },
     { value: "경북", label: "경상북도" },
     { value: "경남", label: "경상남도" },
-    { value: "제주", label: "제주" }
+    { value: "제주", label: "제주" },
   ];
 
   const categories = [
@@ -47,12 +101,12 @@ export function FestivalFilters() {
     { value: "CULTURE", label: "전통/문화" },
     { value: "ART", label: "전시/예술" },
     { value: "MUSIC", label: "공연/음악" },
-    { value: "OTHER", label: "기타 행사" }
+    { value: "OTHER", label: "기타 행사" },
   ];
 
   const months = [
     { value: "all", label: "전체" },
-    ...Array.from({ length: 12 }, (_, idx) => ({ value: String(idx + 1), label: `${idx + 1}월` }))
+    ...Array.from({ length: 12 }, (_, idx) => ({ value: String(idx + 1), label: `${idx + 1}월` })),
   ];
 
   const progressOptions = [
@@ -60,36 +114,34 @@ export function FestivalFilters() {
     { value: "all", label: "전체 축제 (지난 축제 포함)" },
     { value: "ongoing", label: "지금 진행 중" },
     { value: "upcoming", label: "앞으로 열림" },
-    { value: "ended", label: "종료됨" }
+    { value: "ended", label: "종료됨" },
   ];
 
-  // 단일 매개변수 실시간 업데이트 함수
   const updateFilterParam = (key: string, value: string | boolean) => {
     const params = new URLSearchParams(searchParams.toString());
-    
+
     if (key === "progress") {
-      if (value === "active") {
+      if (value === defaultProgress) {
         params.delete(key);
       } else {
         params.set(key, String(value));
       }
+    } else if (value === "all" || value === false || value === "") {
+      params.delete(key);
     } else {
-      if (value === "all" || value === false || value === "") {
-        params.delete(key);
-      } else {
-        params.set(key, String(value));
-      }
+      params.set(key, String(value));
     }
-    
-    router.push(`/?${params.toString()}`);
+
+    const qs = params.toString();
+    router.push(qs ? `/?${qs}` : "/");
   };
 
-  // 모든 필터 초기화
   const handleResetFilters = () => {
+    dialogRef.current?.close();
     router.push("/");
   };
 
-  const filterContent = (
+  const renderFilterSections = (showDesktopReset: boolean) => (
     <div className="space-y-6 text-sm font-medium">
       <div className="space-y-2.5">
         <h5 className="text-sm font-semibold text-foreground">지역</h5>
@@ -99,6 +151,8 @@ export function FestivalFilters() {
             return (
               <button
                 key={reg.value}
+                type="button"
+                aria-pressed={isSelected}
                 onClick={() => updateFilterParam("region", reg.value)}
                 className={`flex min-h-11 cursor-pointer items-center justify-between rounded-lg border px-3 py-2.5 text-left text-sm font-medium transition-colors ${
                   isSelected
@@ -107,7 +161,7 @@ export function FestivalFilters() {
                 }`}
               >
                 <span>{reg.label}</span>
-                {isSelected && <Check size={14} className="text-primary-foreground shrink-0" />}
+                {isSelected && <Check size={14} className="shrink-0 text-primary-foreground" />}
               </button>
             );
           })}
@@ -122,6 +176,8 @@ export function FestivalFilters() {
             return (
               <button
                 key={m.value}
+                type="button"
+                aria-pressed={isSelected}
                 onClick={() => updateFilterParam("month", m.value)}
                 className={`flex min-h-10 cursor-pointer items-center justify-center rounded-lg border py-2 text-sm font-medium transition-colors ${
                   isSelected
@@ -144,6 +200,8 @@ export function FestivalFilters() {
             return (
               <button
                 key={cat.value}
+                type="button"
+                aria-pressed={isSelected}
                 onClick={() => updateFilterParam("category", cat.value)}
                 className={`flex min-h-11 cursor-pointer items-center justify-between rounded-lg border px-3 py-2.5 text-left text-sm font-medium transition-colors ${
                   isSelected
@@ -152,14 +210,13 @@ export function FestivalFilters() {
                 }`}
               >
                 <span>{cat.label}</span>
-                {isSelected && <Check size={14} className="text-primary-foreground shrink-0" />}
+                {isSelected && <Check size={14} className="shrink-0 text-primary-foreground" />}
               </button>
             );
           })}
         </div>
       </div>
 
-      {/* 진행 상태 필터 */}
       <div className="space-y-2.5">
         <h5 className="text-sm font-semibold text-foreground">진행 상태</h5>
         <div className="flex flex-col space-y-1.5">
@@ -168,6 +225,8 @@ export function FestivalFilters() {
             return (
               <button
                 key={prog.value}
+                type="button"
+                aria-pressed={isSelected}
                 onClick={() => updateFilterParam("progress", prog.value)}
                 className={`flex min-h-11 cursor-pointer items-center justify-between rounded-lg border px-3 py-2.5 text-left text-sm font-medium transition-colors ${
                   isSelected
@@ -176,7 +235,7 @@ export function FestivalFilters() {
                 }`}
               >
                 <span>{prog.label}</span>
-                {isSelected && <Check size={14} className="text-primary-foreground shrink-0" />}
+                {isSelected && <Check size={14} className="shrink-0 text-primary-foreground" />}
               </button>
             );
           })}
@@ -190,80 +249,115 @@ export function FestivalFilters() {
             { key: "parking", val: hasParking, label: "주차공간 제공" },
             { key: "shuttle", val: hasShuttle, label: "셔틀버스 운영" },
             { key: "pet", val: isPetFriendly, label: "반려동물 동반 가능" },
-            { key: "child", val: isChildFriendly, label: "아이와 가기 좋은 곳" }
-          ].map((opt) => {
-            return (
-              <label
-                key={opt.key}
-                className="flex min-h-11 cursor-pointer items-center space-x-3 rounded-lg border border-border bg-background px-3 py-2.5 text-sm font-medium transition-colors hover:bg-secondary/60"
-              >
-                <input
-                  type="checkbox"
-                  checked={opt.val}
-                  onChange={(e) => updateFilterParam(opt.key, e.target.checked)}
-                  className="h-5 w-5 cursor-pointer rounded-sm border-border text-primary focus:ring-primary/20"
-                />
-                <span>{opt.label}</span>
-              </label>
-            );
-          })}
-
+            { key: "child", val: isChildFriendly, label: "아이와 가기 좋은 곳" },
+          ].map((opt) => (
+            <label
+              key={opt.key}
+              className="flex min-h-11 cursor-pointer items-center space-x-3 rounded-lg border border-border bg-background px-3 py-2.5 text-sm font-medium transition-colors hover:bg-secondary/60"
+            >
+              <input
+                type="checkbox"
+                checked={opt.val}
+                onChange={(e) => updateFilterParam(opt.key, e.target.checked)}
+                className="h-5 w-5 shrink-0 cursor-pointer rounded-sm border-border text-primary focus:ring-primary/20"
+              />
+              <span>{opt.label}</span>
+            </label>
+          ))}
         </div>
       </div>
 
-      <button 
-        className="flex h-11 w-full cursor-pointer items-center justify-center rounded-lg border border-border bg-background text-sm font-semibold text-foreground transition-colors hover:bg-secondary/70" 
-        onClick={handleResetFilters}
-      >
-        <RotateCcw size={16} className="mr-2 shrink-0 text-muted-foreground" />
-        조건 초기화
-      </button>
+      {showDesktopReset && (
+        <button
+          type="button"
+          className="flex h-11 w-full cursor-pointer items-center justify-center rounded-lg border border-border bg-background text-sm font-semibold text-foreground transition-colors hover:bg-secondary/70"
+          onClick={handleResetFilters}
+        >
+          <RotateCcw size={16} className="mr-2 shrink-0 text-muted-foreground" />
+          조건 초기화
+        </button>
+      )}
     </div>
   );
 
   return (
     <>
-      <aside className="hidden w-64 shrink-0 lg:block">
+      <aside className="hidden w-64 shrink-0 lg:block" aria-label="축제 상세 조건 필터">
         <div className="sticky top-20 rounded-lg border border-border bg-card p-4 shadow-sm">
           <div className="mb-4 flex flex-row items-center justify-between border-b border-border pb-3">
             <h4 className="flex items-center space-x-1.5 text-sm font-semibold text-foreground">
               <SlidersHorizontal size={16} className="text-primary" />
-              <span>조건</span>
+              <span>상세 조건</span>
             </h4>
+            {activeFilterCount > 0 && (
+              <span className="rounded-md bg-primary/10 px-2 py-0.5 text-xs font-semibold text-primary">
+                {activeFilterCount}개 적용
+              </span>
+            )}
           </div>
-          <div>{filterContent}</div>
+          <search>{renderFilterSections(true)}</search>
         </div>
       </aside>
 
-      <div className="mb-5 w-full lg:hidden">
+      <div className="mb-4 w-full lg:hidden">
         <button
-          onClick={() => (document.getElementById("filter-dialog") as HTMLDialogElement)?.showModal()}
+          type="button"
+          onClick={() => dialogRef.current?.showModal()}
           className="flex h-12 w-full cursor-pointer items-center justify-center space-x-2 rounded-lg border border-primary bg-primary px-4 py-3 text-base font-semibold text-primary-foreground shadow-sm transition-colors hover:bg-primary/92"
         >
           <SlidersHorizontal size={20} />
-          <span>조건 열기</span>
+          <span>
+            {activeFilterCount > 0 ? `상세 조건 열기 (${activeFilterCount}개 적용 중)` : "상세 조건 열기"}
+          </span>
         </button>
       </div>
 
       <dialog
-        id="filter-dialog"
-        className="fixed inset-x-0 bottom-0 top-auto m-0 max-h-[92dvh] w-full overflow-y-auto rounded-t-lg border-t border-border bg-card p-4 shadow-2xl backdrop:bg-black/45 backdrop:backdrop-blur-sm focus:outline-none lg:hidden"
+        ref={dialogRef}
+        aria-labelledby={dialogTitleId}
+        {...({ closedby: "any" } as Record<string, string>)}
+        className="fixed inset-x-0 bottom-0 top-auto m-0 max-h-[90dvh] w-full max-w-none overflow-hidden rounded-t-xl border-t border-border bg-card p-0 text-foreground shadow-2xl backdrop:bg-black/50 backdrop:backdrop-blur-xs focus:outline-none lg:hidden"
       >
-        <div className="flex flex-col h-full">
-          <div className="mb-5 flex items-center justify-between border-b border-border/40 pb-4">
-            <h4 className="flex items-center space-x-2 text-base font-semibold text-foreground">
-              <SlidersHorizontal size={20} className="text-primary" />
-              <span>조건</span>
+        <div className="flex max-h-[90dvh] flex-col">
+          <div className="flex items-center justify-between border-b border-border px-4 py-3.5">
+            <h4
+              id={dialogTitleId}
+              className="flex items-center space-x-2 text-base font-bold text-foreground"
+            >
+              <SlidersHorizontal size={18} className="text-primary" />
+              <span>상세 조건 선택</span>
             </h4>
             <button
-              onClick={() => (document.getElementById("filter-dialog") as HTMLDialogElement)?.close()}
+              type="button"
+              onClick={() => dialogRef.current?.close()}
               className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-lg bg-secondary text-muted-foreground transition-colors hover:text-foreground"
-              aria-label="필터 닫기"
+              aria-label="상세 조건 닫기"
             >
               <X size={20} />
             </button>
           </div>
-          <div className="flex-1 overflow-y-auto pb-[calc(4rem+env(safe-area-inset-bottom))]">{filterContent}</div>
+
+          <search className="flex-1 overflow-y-auto px-4 py-4">
+            {renderFilterSections(false)}
+          </search>
+
+          <div className="grid grid-cols-2 gap-2 border-t border-border bg-card px-4 py-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
+            <button
+              type="button"
+              onClick={handleResetFilters}
+              className="flex h-11 cursor-pointer items-center justify-center rounded-lg border border-border bg-background text-sm font-semibold text-foreground transition-colors hover:bg-secondary"
+            >
+              <RotateCcw size={15} className="mr-1.5 shrink-0 text-muted-foreground" />
+              초기화
+            </button>
+            <button
+              type="button"
+              onClick={() => dialogRef.current?.close()}
+              className="flex h-11 cursor-pointer items-center justify-center rounded-lg bg-primary text-sm font-semibold text-primary-foreground shadow-sm transition-colors hover:bg-primary/92"
+            >
+              결과 확인하기
+            </button>
+          </div>
         </div>
       </dialog>
     </>

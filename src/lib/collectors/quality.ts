@@ -4,7 +4,7 @@ const GENERIC_STOCK_IMAGE_HOSTS = [
   "images.unsplash.com",
   "source.unsplash.com",
   "images.pexels.com",
-  "cdn.pixabay.com"
+  "cdn.pixabay.com",
 ];
 
 const FAKE_URL_PATTERNS = [
@@ -12,7 +12,7 @@ const FAKE_URL_PATTERNS = [
   /[?&]id=20\d{6,}/i,
   /cotid=(bof|wdjfest|mud|butterfly|ceramic)_20\d{2}/i,
   /\/multi\/public\/notify\/view/i,
-  /jejurelease/i
+  /jejurelease/i,
 ];
 
 const FESTIVAL_IMAGE_FALLBACKS: Array<{ pattern: RegExp; imageUrl: string }> = [];
@@ -34,7 +34,7 @@ const PROVINCE_ALIASES: Array<[RegExp, string]> = [
   [/^전라남도$/, "전남"],
   [/^경상북도$/, "경북"],
   [/^경상남도$/, "경남"],
-  [/^제주(도|특별자치도)?$/, "제주"]
+  [/^제주(도|특별자치도)?$/, "제주"],
 ];
 
 function decodeHtmlEntities(value: string) {
@@ -42,7 +42,7 @@ function decodeHtmlEntities(value: string) {
     .replace(/&amp;/g, "&")
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, "\"")
+    .replace(/&quot;/g, '"')
     .replace(/&#39;/g, "'");
 }
 
@@ -97,19 +97,16 @@ export function isLikelyStockImage(url?: string | null): boolean {
 }
 
 export function pickFestivalImage(name: string, imageUrl?: string | null): string | undefined {
-  // 실제 공식 이미지(비-스톡)가 있으면 우선 사용
   const normalizedImageUrl = normalizeUrl(imageUrl);
   if (normalizedImageUrl && !isLikelyStockImage(normalizedImageUrl)) {
     return normalizedImageUrl;
   }
 
-  // 로컬 폴백 매핑이 있으면 교체
   const localFallback = FESTIVAL_IMAGE_FALLBACKS.find((item) => item.pattern.test(name))?.imageUrl;
   if (localFallback) {
     return localFallback;
   }
 
-  // 범용 스톡 이미지는 실제 축제 이미지로 오인될 수 있어 저장하지 않습니다.
   return undefined;
 }
 
@@ -128,7 +125,8 @@ export function normalizeRegion(region?: string | null): string {
   const parts = value.split(" ");
   const province = parts[0];
   const district = parts[1];
-  const normalizedProvince = PROVINCE_ALIASES.find(([pattern]) => pattern.test(province))?.[1] || province;
+  const normalizedProvince =
+    PROVINCE_ALIASES.find(([pattern]) => pattern.test(province))?.[1] || province;
 
   if (!district || normalizedProvince === district) {
     return normalizedProvince;
@@ -136,16 +134,6 @@ export function normalizeRegion(region?: string | null): string {
 
   return `${normalizedProvince} ${district}`;
 }
-
-/** 카테고리별 기본 폴백 이미지 (이미지가 전혀 없는 축제용) */
-export const CATEGORY_FALLBACK_IMAGES: Record<string, string> = {
-  FOOD: "https://images.unsplash.com/photo-1504674900247-0877df9cc836?w=800&auto=format&fit=crop",
-  NATURE: "https://images.unsplash.com/photo-1490750967868-88aa4f44baee?w=800&auto=format&fit=crop",
-  CULTURE: "https://images.unsplash.com/photo-1533669955142-6a73332af4db?w=800&auto=format&fit=crop",
-  ART: "https://images.unsplash.com/photo-1513364776144-60967b0f800f?w=800&auto=format&fit=crop",
-  MUSIC: "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=800&auto=format&fit=crop",
-  OTHER: "https://images.unsplash.com/photo-1533174072545-7a4b6ad7a6c3?w=800&auto=format&fit=crop"
-};
 
 export function normalizeCollectedFestival(item: CollectedFestival): CollectedFestival {
   const officialUrl = normalizeOfficialUrl(item.officialUrl);
@@ -160,6 +148,6 @@ export function normalizeCollectedFestival(item: CollectedFestival): CollectedFe
     address: stripHtml(item.address),
     officialUrl,
     sourceUrl,
-    imageUrl
+    imageUrl,
   };
 }

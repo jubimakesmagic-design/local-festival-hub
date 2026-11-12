@@ -1,88 +1,66 @@
-# 🎪 동네축제 (local-festival-hub) MVP
+# 🎪 동네축제 (local-festival-hub)
 
-> **대한민국 구석구석 숨겨져 있던 소규모 골목 축제, 동네 장터, 플리마켓, 음악 버스킹을 한곳에 모으는 통합 검색 및 제보 시스템**
+> **대한민국 17개 시도 구석구석의 지역 축제, 동네 장터, 계절 문화 행사를 공식 출처 기반으로 한눈에 찾고 제보하는 로컬 축제 허브**
 
-대형 메이저 관광 웹사이트들이 소외시킨 작은 로컬 행사들의 정보 격차를 **사용자 제보(User Submission), 관리자 교차 검수망, 정보 신뢰도 평가 점수(Trust Score) 알고리즘**을 통해 실시간으로 해소하는 모바일 우선 반응형 통합 웹 앱입니다.
-
----
-
-## 🛠️ 추천 기술 스택
-
-- **Core & Framework:** Next.js App Router (16.2.6), React (19.2.4), TypeScript, ESM
-- **Styling:** Tailwind CSS v4, Vanilla CSS 토큰 테마, Lucide-React
-- **Database & ORM:** SQLite, Prisma ORM (v7.8.0)
-- **Database Engine Driver:** `@prisma/adapter-better-sqlite3`, `better-sqlite3` (Prisma 7 표준 드라이버 어댑터 규격)
-- **Scripting Runner:** `tsx`, `dotenv`
+공공데이터(한국관광공사 TourAPI `KorService2`), 지자체 보도자료, 지역 뉴스 RSS, 사용자 제보를 결합하고 **출처 기반 신뢰도 점수(Trust Score)** 와 **관리자 검수 흐름**으로 검증된 축제 정보를 제공합니다.
 
 ---
 
-## 🏗️ 프로젝트 주요 구조
+## 🛠️ 기술 스택
 
-```txt
-local-festival-hub/
-├── prisma/
-│   ├── migrations/      # 데이터베이스 DDL 마이그레이션 이력
-│   ├── dev.db           # SQLite 로컬 실물 데이터베이스 파일
-│   ├── schema.prisma    # Prisma 7 스키마 선언
-│   └── seed.ts          # 고품질 테스트 데이터셋 시드 스크립트 (10개 축제 + 2개 제보)
-├── src/
-│   ├── app/
-│   │   ├── admin/       # 관리자 승인/반려/신뢰점수 조정 및 어드민 액션
-│   │   ├── festivals/   # 축제 상세 조회 정보 카드 & 지도 마운트 플레이스홀더
-│   │   ├── submit/      # 누락 축제 유효성 검사 제보 폼 & 제보 액션
-│   │   ├── globals.css  # 프리미엄 HSL 테마 디자인 토큰 및 `@starting-style` 모바일 팝오버
-│   │   ├── layout.tsx   # SEO 최적화 메타데이터 및 글로벌 사이트 헤더 레이아웃
-│   │   └── page.tsx     # 메인 다차원 검색/필터/정렬 서버 사이드 대시보드
-│   ├── components/
-│   │   ├── festivals/   # 축제 카드, 필터 사이드바/드로어, 서치박스, 정렬 셀렉터
-│   │   ├── layout/      # 스크롤 엣지 블러 효과 `SiteHeader` 컴포넌트
-│   │   └── ui/          # 자체 제작 경량 UI 컴포넌트 세트 (Button, Badge, Card, Input, Select)
-│   ├── lib/
-│   │   ├── collectors/  # 공공 API / 고시공고 / 지역 뉴스 / 제보 결합 모사 수집기 세트
-│   │   ├── db.ts        # Prisma 7 싱글톤 인스턴스 어댑터 (절대경로 해결사 적용)
-│   │   └── trust-score.ts # 데이터 신뢰도 연산 가산/감산 공식
-└── package.json         # 패키지 의존성 및 스크립트 잠금
-```
+- **Framework:** Next.js `16.2.6` (App Router, `src/proxy.ts`), React `19.2.4`, TypeScript
+- **Styling:** Tailwind CSS v4, 모바일·시니어 친화 고대비 반응형 UI
+- **Database & ORM:** SQLite (`prisma/dev.db`), Prisma ORM `7.8.0` (`@prisma/adapter-better-sqlite3`, `better-sqlite3`)
+- **External Integrations (Optional):**
+  - 한국관광공사 국문 관광정보 서비스 `KorService2` (`VISIT_KOREA_API_KEY`)
+  - Google Gemini `gemini-2.5-flash` 뉴스·보도자료 정형 추출 (`GEMINI_API_KEY`)
 
 ---
 
-## 🚀 빠른 시작 가이드 (Quick Start)
+## ✨ 주요 기능
 
-이 프로젝트는 별도의 외부 데이터베이스나 인프라 서버 구축 없이 로컬에서 원스톱으로 마이그레이션부터 서버 기동까지 10초 만에 완수할 수 있도록 최적화되어 있습니다.
+1. **다차원 검색 & 시니어 친화 필터 (`/`):**
+   - 전국 17개 광역자치단체 필터, 개최 월(연말·연초 3개년 자동 오버랩), 방문 기간(`시작일 ~ 종료일`), 분야, 진행 상태, 편의정보(주차·셔틀·반려동물·아이 동반) 필터링
+   - 브라우저 GPS 기반 **내 주변 찾기** (Haversine 거리 계산 및 거리순 정렬)
+   - 모바일 바텀시트 `<dialog closedby="any">` 필터 및 적용 조건 한눈에 초기화
+2. **축제 상세 & 위치 안내 (`/festivals/[id]`):**
+   - 시간대별 세부 프로그램 표, 공식 홈페이지·참고 출처 검증 링크, 신뢰도 배지
+   - 위경도 기반 OpenStreetMap 임베드 지도 + 주소 복사 + 카카오맵·네이버 지도 바로가기
+3. **주민·관계자 축제 제보 (`/submit`):**
+   - 네이티브 날짜 선택기, 행정구역 자동완성(`datalist`), 출처 URL 정규화 검증
+   - 읽기 전용 서버리스 배포 환경에서는 쓰기 불가 상태를 자동 감지해 정직하게 안내
+4. **관리자 대시보드 & 자동 수집 (`/admin`, `/api/cron/sync`, `/api/health`):**
+   - `ADMIN_PASSWORD` 기반 HMAC-SHA256 `httpOnly` 세션 쿠키 인증 (운영 환경 미설정 시 자동 잠금)
+   - 제보 승인(즉시 좌표 매핑 및 정식 축제 생성)·반려, 축제 공개/검토 필요/숨김 전환, 신뢰도 수동 조정
+   - 수동 및 스케줄러(`POST /api/cron/sync`) 기반 다중 수집·중복 병합 파이프라인
 
-### 1. 패키지 설치
-프로젝트 루트 폴더로 진입하여 필요한 모든 의존성을 복원합니다.
+---
+
+## 🚀 빠른 시작 (Quick Start)
+
 ```bash
+# 1. 의존성 설치
 npm install
-```
 
-### 2. 데이터베이스 초기화 & 마이그레이션 실행
-Prisma 7 마이그레이션을 실행하여 로컬 SQLite 실물 파일 데이터베이스(`dev.db`)를 작성합니다.
-```bash
-npx prisma migrate dev --name init
-```
+# 2. 환경변수 파일 준비 (기본 SQLite 경로는 자동 설정됨)
+cp -n .env.example .env
 
-### 3. 고품질 샘플 데이터셋 적재 (Seeding)
-Prisma 7 네이티브 시드 시스템을 통해 영산포 홍어·한우축제 등 10개의 다이내믹 시뮬레이션 축제 데이터와 2건의 제보 내역을 적재합니다.
-```bash
-npx prisma db seed
-```
+# 3. 데이터베이스 마이그레이션 및 전국 사계절 축제 시드 적재
+npx prisma migrate deploy
+npm run db:seed
 
-### 4. 로컬 개발 서버 기동
-로컬 호스트에서 즉시 프리미엄 MVP 서비스를 미리 봅니다.
-```bash
+# 4. 개발 서버 실행 (http://localhost:3000)
 npm run dev
 ```
-- 브라우저를 통해 `http://localhost:3000`으로 접속합니다.
 
 ---
 
-## ⚡ Prisma 7 드라이버 어댑터 및 절대경로 처리 설명
+## 🔐 주요 환경변수 (`.env`)
 
-1. **Rust 엔진 제거 및 Driver Adapter 구조:**
-   - Prisma 7부터는 성능 최적화와 메모리 경량화를 위해 내부 Rust 커넥션 바이너리 엔진이 완전 제거되었습니다. 
-   - 따라서 SQLite 실체 접근을 위해 `@prisma/adapter-better-sqlite3`와 `better-sqlite3` 모듈을 조합하여 명시적인 드라이버 어댑터를 생성하고 `PrismaClient({ adapter })` 형태로 주입하여 가동합니다.
-   
-2. **SQLite 절대경로 해결사 (`db.ts`):**
-   - 개발 서버 구동 시점의 작업 디렉터리(`Cwd`)와 Prisma CLI가 마이그레이션/시딩을 수행하는 환경적 작업 디렉터리 간의 차이로 인해 상대 경로가 틀어질 위험이 존재합니다.
-   - 이를 방지하기 위해 `lib/db.ts`에 `path.resolve(process.cwd(), "prisma/dev.db")`를 도입해 언제나 일체형의 **절대경로** 데이터베이스 링커를 구성함으로써 오차 없이 연결됩니다.
+| 변수명 | 필수 여부 | 설명 |
+| :--- | :---: | :--- |
+| `DATABASE_URL` | 기본 제공 | 기본값 `file:./prisma/dev.db` (`src/lib/db.ts`에서 상대경로 오차 자동 보정 및 읽기 전용 환경 감지) |
+| `ADMIN_PASSWORD` | 운영 필수 | `/admin` 로그인 비밀번호. 로컬 개발에서는 미설정 시 개발 편의 모드로 동작 |
+| `CRON_SECRET` | 선택 | `/api/cron/sync` 호출 시 `Authorization: Bearer <secret>` 검증용 |
+| `VISIT_KOREA_API_KEY` | 선택 | 공공데이터포털 TourAPI `KorService2` 인증키 (미설정 시 내장 검증 데이터로 폴백) |
+| `GEMINI_API_KEY` | 선택 | Google AI Studio API 키 (미설정 시 내장 검증 데이터로 폴백) |

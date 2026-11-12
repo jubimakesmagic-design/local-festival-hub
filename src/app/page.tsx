@@ -1,42 +1,84 @@
 // src/app/page.tsx
+import Link from "next/link";
+import { Suspense } from "react";
+import { Prisma } from "@prisma/client";
+import {
+  CalendarDays,
+  CheckCircle2,
+  Database,
+  Map,
+  MapPin,
+  RotateCcw,
+} from "lucide-react";
 import { db } from "@/lib/db";
 import { FestivalCard } from "@/components/festivals/FestivalCard";
 import { FestivalFilters } from "@/components/festivals/FestivalFilters";
 import { FestivalSearch } from "@/components/festivals/FestivalSearch";
 import { FestivalSort } from "@/components/festivals/FestivalSort";
-import { CalendarDays, CheckCircle2, Database, Map, MapPin } from "lucide-react";
-import { Suspense } from "react";
-import { Prisma } from "@prisma/client";
-import { getFestivalNow, parseKoreaDateInput } from "@/lib/dates";
+import {
+  getFestivalNow,
+  getMonthOverlapRanges,
+  parseKoreaDateInput,
+} from "@/lib/dates";
+import {
+  calculateDistanceKm,
+  isValidKoreaCoordinate,
+  resolveKoreaCoordinates,
+} from "@/lib/korea-coords";
 
 export interface PageProps {
   searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
 }
 
+const CATEGORY_LABELS: Record<string, string> = {
+  FOOD: "먹거리 축제",
+  NATURE: "자연/경관",
+  CULTURE: "전통/문화",
+  ART: "전시/예술",
+  MUSIC: "공연/음악",
+  OTHER: "기타 행사",
+};
+
+const PROGRESS_LABELS: Record<string, string> = {
+  all: "지난 축제 포함 전체",
+  ongoing: "지금 진행 중",
+  upcoming: "앞으로 열림",
+  ended: "종료됨",
+};
+
 export default async function Home({ searchParams }: PageProps) {
-  // Next.js 15/16 표준: searchParams는 비동기 프로미스이므로 반드시 await 처리합니다.
   const resolvedParams = await searchParams;
 
   const q = typeof resolvedParams.q === "string" ? resolvedParams.q.trim() : "";
   const region = typeof resolvedParams.region === "string" ? resolvedParams.region : "all";
   const category = typeof resolvedParams.category === "string" ? resolvedParams.category : "all";
   const month = typeof resolvedParams.month === "string" ? resolvedParams.month : "all";
-  const sort = typeof resolvedParams.sort === "string" ? resolvedParams.sort : "trust";
   const rangeStart = typeof resolvedParams.start === "string" ? resolvedParams.start : "";
   const rangeEnd = typeof resolvedParams.end === "string" ? resolvedParams.end : "";
+
+  const rawLat = typeof resolvedParams.lat === "string" ? Number(resolvedParams.lat) : NaN;
+  const rawLng = typeof resolvedParams.lng === "string" ? Number(resolvedParams.lng) : NaN;
+  const hasUserLocation = isValidKoreaCoordinate(rawLat, rawLng);
+
+  const sort =
+    typeof resolvedParams.sort === "string"
+      ? resolvedParams.sort
+      : hasUserLocation
+        ? "distance"
+        : "trust";
 
   const hasParking = resolvedParams.parking === "true";
   const hasShuttle = resolvedParams.shuttle === "true";
   const isPetFriendly = resolvedParams.pet === "true";
   const isChildFriendly = resolvedParams.child === "true";
 
-  // --- Prisma Query 조건 조립 ---
+  const today = getFestivalNow();
+
   const where: Prisma.FestivalWhereInput = {
-    status: "VERIFIED", // 일반 화면은 검수 완료된 건만 표시
+    status: "VERIFIED",
   };
   const andConditions: Prisma.FestivalWhereInput[] = [];
 
-  // 1. 검색어 필터 (이름, 설명, 지역, 주소 및 관련 상세 프로그램/초대가수 명칭 포함 여부)
   if (q) {
     where.OR = [
       { name: { contains: q } },
@@ -46,48 +88,41 @@ export default async function Home({ searchParams }: PageProps) {
       {
         programs: {
           some: {
-            OR: [
-              { name: { contains: q } },
-              { content: { contains: q } }
-            ]
-          }
-        }
-      }
+            OR: [{ name: { contains: q } }, { content: { contains: q } }],
+          },
+        },
+      },
     ];
   }
 
-  // 2. 지역 필터
   if (region !== "all") {
     where.region = { contains: region };
   }
 
-  // 3. 카테고리 필터
   if (category !== "all") {
     where.category = category;
   }
 
-  // 4. 편의 옵션 필터 (체크된 옵션만 필터 조건에 포함)
   if (hasParking) where.hasParking = true;
   if (hasShuttle) where.hasShuttle = true;
   if (isPetFriendly) where.isPetFriendly = true;
   if (isChildFriendly) where.isChildFriendly = true;
 
-  // 5. 개최 월 필터 (2026년 기준 월별 기간 오버랩 판정)
+  // 개최 월 필터 (연말·연초 경계 누락 방지를 위해 기준 연도 전후 3개년 월간 범위 오버랩 검사)
   if (month !== "all") {
     const mNum = Number(month);
-    if (!isNaN(mNum)) {
-      const pad = (n: number) => String(n).padStart(2, "0");
-      const lastDay = new Date(2026, mNum, 0).getDate();
-      const startOfMonth = new Date(`2026-${pad(mNum)}-01T00:00:00+09:00`);
-      const endOfMonth = new Date(`2026-${pad(mNum)}-${pad(lastDay)}T23:59:59+09:00`);
+    const monthRanges = getMonthOverlapRanges(mNum, today);
+    if (monthRanges.length > 0) {
       andConditions.push({
-        startDate: { lte: endOfMonth },
-        endDate: { gte: startOfMonth },
+        OR: monthRanges.map((r) => ({
+          startDate: { lte: r.endDate },
+          endDate: { gte: r.startDate },
+        })),
       });
     }
   }
 
-  // 6. 날짜 범위 필터 (선택한 기간과 축제 기간이 하루라도 겹치면 노출)
+  // 날짜 범위 필터
   const parsedStart = parseKoreaDateInput(rangeStart);
   const parsedEnd = parseKoreaDateInput(rangeEnd, true);
   if (parsedStart || parsedEnd) {
@@ -104,11 +139,9 @@ export default async function Home({ searchParams }: PageProps) {
     });
   }
 
-  // 7. 진행 상태 필터 (progress)
-  // 날짜 범위 검색 중에는 기본값을 전체로 두어 과거 날짜도 검색 가능합니다.
   const progressDefault = parsedStart || parsedEnd ? "all" : "active";
-  const progress = typeof resolvedParams.progress === "string" ? resolvedParams.progress : progressDefault;
-  const today = getFestivalNow();
+  const progress =
+    typeof resolvedParams.progress === "string" ? resolvedParams.progress : progressDefault;
 
   if (progress === "active") {
     andConditions.push({ endDate: { gte: today } });
@@ -127,33 +160,65 @@ export default async function Home({ searchParams }: PageProps) {
     where.AND = andConditions;
   }
 
-  // --- 정렬 조건 조립 ---
-  let orderBy: Prisma.FestivalOrderByWithRelationInput = {};
+  let orderBy: Prisma.FestivalOrderByWithRelationInput[];
   if (sort === "newest") {
-    orderBy = { createdAt: "desc" };
+    orderBy = [{ createdAt: "desc" }, { id: "desc" }];
   } else if (sort === "date") {
-    orderBy = { startDate: "asc" };
+    orderBy = [{ startDate: "asc" }, { trustScore: "desc" }, { id: "asc" }];
   } else if (sort === "views") {
-    orderBy = { views: "desc" };
+    orderBy = [{ views: "desc" }, { trustScore: "desc" }, { id: "asc" }];
   } else {
-    // 기본값: 신뢰도순
-    orderBy = { trustScore: "desc" };
+    orderBy = [{ trustScore: "desc" }, { startDate: "asc" }, { id: "asc" }];
   }
 
-  // DB 조회 실행
-  const festivals = await db.festival.findMany({
+  const rawFestivals = await db.festival.findMany({
     where,
     orderBy,
   });
-  // 실시간 라이브 통계 추출
-  const totalCount = festivals.length;
-  const now = getFestivalNow();
-  const activeCount = festivals.filter(f => {
+
+  const enrichedFestivals = rawFestivals.map((fest) => {
+    let distanceKm: number | null = null;
+    if (hasUserLocation) {
+      const coords = isValidKoreaCoordinate(fest.latitude, fest.longitude)
+        ? { latitude: fest.latitude!, longitude: fest.longitude! }
+        : resolveKoreaCoordinates(fest.region, fest.address);
+
+      if (coords) {
+        distanceKm = calculateDistanceKm(rawLat, rawLng, coords.latitude, coords.longitude);
+      }
+    }
+    return { festival: fest, distanceKm };
+  });
+
+  if (sort === "distance" && hasUserLocation) {
+    enrichedFestivals.sort((a, b) => {
+      const distA = a.distanceKm ?? Number.POSITIVE_INFINITY;
+      const distB = b.distanceKm ?? Number.POSITIVE_INFINITY;
+      if (distA !== distB) return distA - distB;
+      return b.festival.trustScore - a.festival.trustScore;
+    });
+  }
+
+  const totalCount = enrichedFestivals.length;
+  const activeCount = enrichedFestivals.filter(({ festival: f }) => {
     const start = new Date(f.startDate);
     const end = new Date(f.endDate);
-    return start <= now && end >= now;
+    return start <= today && end >= today;
   }).length;
-  const verifiedCount = festivals.filter(f => f.trustScore >= 80).length;
+  const verifiedCount = enrichedFestivals.filter(({ festival: f }) => f.trustScore >= 80).length;
+
+  const activeChips: string[] = [];
+  if (q) activeChips.push(`검색어: ${q}`);
+  if (region !== "all") activeChips.push(`지역: ${region}`);
+  if (month !== "all") activeChips.push(`${month}월 개최`);
+  if (category !== "all") activeChips.push(CATEGORY_LABELS[category] || category);
+  if (rangeStart || rangeEnd) activeChips.push(`기간: ${rangeStart || "전체"} ~ ${rangeEnd || "전체"}`);
+  if (progress !== progressDefault && PROGRESS_LABELS[progress]) activeChips.push(PROGRESS_LABELS[progress]);
+  if (hasParking) activeChips.push("주차 가능");
+  if (hasShuttle) activeChips.push("셔틀 운영");
+  if (isPetFriendly) activeChips.push("반려동물 동반");
+  if (isChildFriendly) activeChips.push("아이 동반 추천");
+  if (hasUserLocation) activeChips.push("내 주변 기준");
 
   return (
     <div className="min-h-screen bg-background">
@@ -169,7 +234,7 @@ export default async function Home({ searchParams }: PageProps) {
                 날짜와 지역에 맞는 동네축제를 찾아보세요
               </h1>
               <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground md:text-base">
-                공식 출처가 확인된 축제 정보를 기준으로 기간, 지역, 편의 조건을 빠르게 좁힐 수 있습니다.
+                공식 출처가 확인된 축제 정보를 기준으로 기간, 지역, 내 주변 거리와 편의 조건을 빠르게 좁힐 수 있습니다.
               </p>
             </div>
 
@@ -177,16 +242,21 @@ export default async function Home({ searchParams }: PageProps) {
               {[
                 { label: "검색 결과", value: totalCount, icon: Database },
                 { label: "진행 중", value: activeCount, icon: CalendarDays },
-                { label: "고신뢰", value: verifiedCount, icon: CheckCircle2 }
+                { label: "고신뢰", value: verifiedCount, icon: CheckCircle2 },
               ].map((stat) => {
                 const Icon = stat.icon;
                 return (
-                  <div key={stat.label} className="min-h-20 rounded-lg border border-border bg-card p-3 shadow-sm">
+                  <div
+                    key={stat.label}
+                    className="min-h-20 rounded-lg border border-border bg-card p-3 shadow-sm"
+                  >
                     <div className="flex items-center gap-1.5 text-muted-foreground">
                       <Icon size={16} className="shrink-0 text-primary" />
                       <span className="text-xs font-medium leading-snug md:text-sm">{stat.label}</span>
                     </div>
-                    <strong className="mt-2 block text-xl font-bold text-foreground md:text-2xl">{stat.value}개</strong>
+                    <strong className="mt-2 block text-xl font-bold text-foreground md:text-2xl">
+                      {stat.value}개
+                    </strong>
                   </div>
                 );
               })}
@@ -197,7 +267,7 @@ export default async function Home({ searchParams }: PageProps) {
         <section className="mb-6 rounded-lg border border-border bg-card p-3 shadow-sm md:p-4">
           <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-end">
             <div className="w-full">
-              <Suspense fallback={<div className="h-10 bg-muted/20 animate-pulse rounded-lg" />}>
+              <Suspense fallback={<div className="h-12 animate-pulse rounded-lg bg-muted/20" />}>
                 <FestivalSearch />
               </Suspense>
             </div>
@@ -205,7 +275,7 @@ export default async function Home({ searchParams }: PageProps) {
               <span className="text-sm font-medium text-muted-foreground">
                 현재 조건 <strong className="font-semibold text-foreground">{totalCount}개</strong>
               </span>
-              <Suspense fallback={<div className="h-10 w-48 bg-muted/20 animate-pulse rounded-lg" />}>
+              <Suspense fallback={<div className="h-12 w-48 animate-pulse rounded-lg bg-muted/20" />}>
                 <FestivalSort />
               </Suspense>
             </div>
@@ -213,16 +283,39 @@ export default async function Home({ searchParams }: PageProps) {
         </section>
 
         <section className="flex flex-col items-start gap-6 lg:flex-row">
-          <Suspense fallback={<div className="w-72 h-96 bg-muted/20 animate-pulse rounded-lg" />}>
+          <Suspense fallback={<div className="h-96 w-64 animate-pulse rounded-lg bg-muted/20" />}>
             <FestivalFilters />
           </Suspense>
 
-          <div className="w-full flex-1">
-            {festivals.length > 0 ? (
+          <div className="w-full flex-1 space-y-4">
+            {activeChips.length > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-card px-3.5 py-2.5 text-xs">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-semibold text-muted-foreground">적용 조건:</span>
+                  {activeChips.map((chip) => (
+                    <span
+                      key={chip}
+                      className="rounded-md border border-primary/20 bg-primary/10 px-2 py-1 font-semibold text-primary"
+                    >
+                      {chip}
+                    </span>
+                  ))}
+                </div>
+                <Link
+                  href="/"
+                  className="inline-flex min-h-8 items-center gap-1 rounded-md border border-border bg-background px-2.5 py-1 font-semibold text-muted-foreground transition-colors hover:text-foreground"
+                >
+                  <RotateCcw size={13} />
+                  <span>전체 초기화</span>
+                </Link>
+              </div>
+            )}
+
+            {enrichedFestivals.length > 0 ? (
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-                {festivals.map((fest) => (
-                  <div key={fest.id}>
-                    <FestivalCard festival={fest} />
+                {enrichedFestivals.map(({ festival, distanceKm }) => (
+                  <div key={festival.id}>
+                    <FestivalCard festival={festival} distanceKm={distanceKm} />
                   </div>
                 ))}
               </div>
@@ -232,16 +325,30 @@ export default async function Home({ searchParams }: PageProps) {
                   <Map size={26} />
                 </div>
                 <div className="mt-4 space-y-2">
-                  <h4 className="text-lg font-semibold text-foreground">검색 결과가 없습니다</h4>
+                  <h2 className="text-lg font-semibold text-foreground">조건에 맞는 축제가 없습니다</h2>
                   <p className="text-sm leading-6 text-muted-foreground">
-                    검색어를 바꾸거나 선택한 조건을 줄여보세요.
+                    검색어를 바꾸거나 선택한 필터 조건을 초기화해 보세요. 지난 행사는 진행 상태에서 &lsquo;전체 축제&rsquo;를 선택하면 볼 수 있습니다.
                   </p>
+                </div>
+                <div className="mt-5 flex flex-col gap-2 sm:flex-row sm:justify-center">
+                  <Link
+                    href="/"
+                    className="press-button inline-flex h-11 items-center justify-center gap-1.5 rounded-lg px-4 text-sm font-semibold"
+                  >
+                    <RotateCcw size={15} />
+                    <span>조건 전체 초기화</span>
+                  </Link>
+                  <Link
+                    href="/?progress=all"
+                    className="inline-flex h-11 items-center justify-center rounded-lg border border-border bg-background px-4 text-sm font-semibold text-foreground transition-colors hover:bg-secondary"
+                  >
+                    지난 축제까지 보기
+                  </Link>
                 </div>
               </div>
             )}
           </div>
         </section>
-
       </div>
     </div>
   );

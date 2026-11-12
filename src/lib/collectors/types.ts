@@ -5,6 +5,8 @@ export interface CollectedFestival {
   description?: string;
   region: string;
   address?: string;
+  latitude?: number;
+  longitude?: number;
   startDate: Date;
   endDate: Date;
   category: "FOOD" | "CULTURE" | "ART" | "MUSIC" | "NATURE" | "OTHER";

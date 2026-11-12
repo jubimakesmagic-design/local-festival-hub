@@ -1,20 +1,60 @@
 // src/app/admin/page.tsx
-import { db } from "@/lib/db";
+import { Lock, ShieldAlert } from "lucide-react";
+import { db, isDatabaseWritable } from "@/lib/db";
+import { getAdminAuthMode, isAdminAuthenticated } from "@/lib/admin-auth";
 import { AdminDashboardClient } from "./AdminDashboardClient";
-import { ShieldAlert } from "lucide-react";
+import { AdminLoginForm } from "./AdminLoginForm";
 
-export const revalidate = 0; // 실시간 변경 상태를 즉각 반영하기 위해 캐시 끔
+export const dynamic = "force-dynamic";
 
 export default async function AdminPage() {
-  // 1. 모든 제보 내역 조회 (최신 등록 순)
-  const submissions = await db.userSubmission.findMany({
-    orderBy: { createdAt: "desc" }
-  });
+  const authMode = getAdminAuthMode();
+  const authenticated = await isAdminAuthenticated();
+  const writable = isDatabaseWritable();
 
-  // 2. 모든 등록 축제 조회 (이름 가나다 순)
-  const festivals = await db.festival.findMany({
-    orderBy: { name: "asc" }
-  });
+  if (authMode === "locked-unconfigured") {
+    return (
+      <div className="relative min-h-screen bg-background py-12">
+        <div className="container mx-auto max-w-lg px-4">
+          <div className="rounded-lg border border-border bg-card p-8 text-center shadow-sm space-y-4">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-lg bg-destructive/10 text-destructive">
+              <Lock size={22} />
+            </div>
+            <h1 className="text-xl font-bold text-foreground">
+              관리자 비밀번호가 설정되지 않았습니다
+            </h1>
+            <p className="text-sm leading-6 text-muted-foreground">
+              운영 환경(`NODE_ENV=production`)에서는 보안을 위해 `ADMIN_PASSWORD` 환경변수가 설정된 경우에만 관리자 화면을 열 수 있습니다.
+            </p>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (!authenticated) {
+    return (
+      <div className="relative min-h-screen bg-background py-12">
+        <div className="container mx-auto px-4 md:px-6">
+          <section className="mx-auto mb-8 max-w-2xl space-y-2 text-center">
+            <div className="inline-flex items-center space-x-1.5 rounded-lg border border-rose-500/20 bg-rose-500/10 px-3 py-1.5 text-xs font-semibold text-rose-600 dark:text-rose-400">
+              <ShieldAlert size={12} className="shrink-0" />
+              <span>관리자 전용</span>
+            </div>
+            <h1 className="text-2xl font-bold tracking-normal text-foreground md:text-3xl">
+              제보 및 축제 관리
+            </h1>
+          </section>
+          <AdminLoginForm />
+        </div>
+      </div>
+    );
+  }
+
+  const [submissions, festivals] = await Promise.all([
+    db.userSubmission.findMany({ orderBy: { createdAt: "desc" } }),
+    db.festival.findMany({ orderBy: { name: "asc" } }),
+  ]);
 
   return (
     <div className="relative min-h-screen bg-background py-10">
@@ -24,23 +64,32 @@ export default async function AdminPage() {
             <ShieldAlert size={12} className="shrink-0" />
             <span>관리자</span>
           </div>
-          <h2 className="text-2xl font-bold tracking-normal text-foreground md:text-3xl">
+          <h1 className="text-2xl font-bold tracking-normal text-foreground md:text-3xl">
             제보 및 축제 관리
-          </h2>
+          </h1>
           <p className="mx-auto max-w-md text-sm font-medium leading-6 text-muted-foreground">
-            접수된 제보를 검토하고 등록된 축제의 신뢰도 점수를 조정합니다.
+            접수된 제보를 검토하고 등록된 축제의 공개 상태와 신뢰도 점수를 관리합니다.
           </p>
-          
-          <div className="mx-auto max-w-md rounded-lg border border-primary/20 bg-secondary/50 p-3 text-xs font-medium leading-5 text-primary shadow-sm">
-            데모 환경에서는 관리자 인증이 생략되어 있습니다.
-          </div>
+
+          {authMode === "dev-bypass" && (
+            <div className="mx-auto max-w-lg rounded-lg border border-primary/20 bg-secondary/50 p-3 text-xs font-medium leading-5 text-primary shadow-sm">
+              로컬 개발 모드입니다. `.env`에 `ADMIN_PASSWORD`를 설정하면 비밀번호 로그인 보호가 활성화됩니다.
+            </div>
+          )}
+
+          {!writable && (
+            <div className="mx-auto max-w-lg rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs font-medium leading-5 text-amber-700 dark:text-amber-300 shadow-sm">
+              현재 읽기 전용 데이터베이스 환경이므로 조회만 가능하며 승인·수집·수정 기능은 비활성화되어 있습니다.
+            </div>
+          )}
         </section>
 
-        <AdminDashboardClient 
-          initialSubmissions={JSON.parse(JSON.stringify(submissions))} 
-          initialFestivals={JSON.parse(JSON.stringify(festivals))} 
+        <AdminDashboardClient
+          initialSubmissions={JSON.parse(JSON.stringify(submissions))}
+          initialFestivals={JSON.parse(JSON.stringify(festivals))}
+          isWritable={writable}
+          authMode={authMode}
         />
-
       </div>
     </div>
   );

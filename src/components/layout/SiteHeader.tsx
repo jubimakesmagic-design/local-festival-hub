@@ -3,16 +3,19 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Compass, MapPin, PlusCircle, ShieldAlert } from "lucide-react";
+import { Compass, MapPin, PlusCircle } from "lucide-react";
 import { ThemeToggle } from "./ThemeToggle";
 
-export function SiteHeader() {
+export interface SiteHeaderProps {
+  canSubmit?: boolean;
+}
+
+export function SiteHeader({ canSubmit = true }: SiteHeaderProps) {
   const pathname = usePathname();
 
   const links = [
     { href: "/", label: "둘러보기", icon: MapPin },
-    { href: "/submit", label: "제보하기", icon: PlusCircle },
-    { href: "/admin", label: "관리", icon: ShieldAlert },
+    ...(canSubmit ? [{ href: "/submit", label: "제보하기", icon: PlusCircle }] : []),
   ];
 
   return (
@@ -28,7 +31,7 @@ export function SiteHeader() {
         </Link>
 
         <div className="flex items-center gap-2 sm:gap-3">
-          <nav className="flex items-center gap-1">
+          <nav aria-label="주요 메뉴" className="flex items-center gap-1.5">
             {links.map((link) => {
               const Icon = link.icon;
               const isActive = pathname === link.href;
@@ -36,14 +39,15 @@ export function SiteHeader() {
                 <Link
                   key={link.href}
                   href={link.href}
-                  className={`flex min-h-10 items-center gap-2 rounded-lg border px-3 text-sm font-medium transition-colors ${
+                  aria-current={isActive ? "page" : undefined}
+                  className={`flex min-h-10 items-center gap-1.5 rounded-lg border px-3 text-sm font-semibold transition-colors ${
                     isActive
                       ? "border-primary/25 bg-primary/10 text-primary"
                       : "border-transparent text-muted-foreground hover:border-border hover:bg-secondary/60 hover:text-foreground"
                   }`}
                 >
                   <Icon size={16} className="shrink-0" />
-                  <span className="hidden sm:inline">{link.label}</span>
+                  <span>{link.label}</span>
                 </Link>
               );
             })}
