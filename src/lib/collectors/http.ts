@@ -160,18 +160,18 @@ export function inferFestivalCategory(
 }
 
 /**
- * 과거 오래된 아카이브(예: 2018년 종료 데이터)가 대량 유입되는 것을 방지하고
- * 최근 90일 이내 종료 ~ 향후 2년 이내 개최 예정 축제만 수집 대상으로 선별합니다.
+ * 과거 오래된 아카이브(예: 2018년 종료 데이터 또는 수개월 전 종료 축제)가 대량 유입되는 것을 방지하고
+ * 최근 14일 이내 종료 ~ 향후 2년 이내 개최 예정 축제만 수집 대상으로 선별합니다.
  */
 export function isRelevantFestivalWindow(
   startDate: Date,
   endDate: Date,
   referenceNow: Date = getFestivalNow(),
 ): boolean {
-  const ninetyDaysMs = 90 * 24 * 60 * 60 * 1000;
+  const fourteenDaysMs = 14 * 24 * 60 * 60 * 1000;
   const twoYearsMs = 730 * 24 * 60 * 60 * 1000;
 
-  const minEndMs = referenceNow.getTime() - ninetyDaysMs;
+  const minEndMs = referenceNow.getTime() - fourteenDaysMs;
   const maxStartMs = referenceNow.getTime() + twoYearsMs;
 
   return endDate.getTime() >= minEndMs && startDate.getTime() <= maxStartMs;

@@ -18,7 +18,11 @@ import {
 } from "./http";
 import { normalizeCollectedFestival, normalizeRegion, stripHtml } from "./quality";
 import { getFestivalNow, getKoreaYearMonthDay, parseTourApiDate, parseKoreaDateInput } from "@/lib/dates";
-import { isValidKoreaCoordinate, resolveKoreaCoordinates } from "@/lib/korea-coords";
+import {
+  findUniqueRegionByDistrict,
+  isValidKoreaCoordinate,
+  resolveKoreaCoordinates,
+} from "@/lib/korea-coords";
 
 export interface KcisaCultureItem {
   seq?: string | number;
@@ -44,7 +48,7 @@ const PAGE_SIZE = 100;
 const MAX_PAGES = 10;
 
 const KCISA_NON_FESTIVAL_NOTICE_RE =
-  /단체관람|할인\s*안내|휴관|운영\s*안내|모집\s*공고|교육생|수강생|서포터즈|자원봉사자\s*모집|예매\s*안내|입장권\s*안내/;
+  /세미나|심포지엄|학술대회|학술\s*포럼|문화포럼|토론회|간담회|워크숍|품평회|활동가대회|상영\s*기획전|단체관람|할인\s*안내|휴관|운영\s*안내|모집\s*공고|교육생|수강생|서포터즈|자원봉사자\s*모집|예매\s*안내|입장권\s*안내|공모전|캘린더\s*이벤트/;
 
 function extractXmlTag(block: string, tag: string): string | undefined {
   const match = block.match(new RegExp(`<${tag}>([\\s\\S]*?)<\\/${tag}>`, "i"));
@@ -153,14 +157,23 @@ export function mapKcisaCultureItem(
   const sigungu = stripHtml(item.sigungu);
   const place = stripHtml(item.place);
   const addr = stripHtml(item.addr);
-  const region = normalizeRegion([area, sigungu].filter(Boolean).join(" ") || addr || place);
+
+  // 오프라인 현장 축제가 아닌 온라인 전용 이벤트는 지역 축제 허브에서 제외합니다.
+  if (area === "온라인" || (place === "온라인" && !area)) {
+    return null;
+  }
+
+  const region =
+    area === "전국"
+      ? findUniqueRegionByDistrict(sigungu) || "전국"
+      : normalizeRegion([area, sigungu].filter(Boolean).join(" ") || addr || place);
 
   const rawLng = item.gpsX !== undefined ? Number(item.gpsX) : NaN;
   const rawLat = item.gpsY !== undefined ? Number(item.gpsY) : NaN;
   const hasExactCoords = isValidKoreaCoordinate(rawLat, rawLng);
   const coords = hasExactCoords
     ? { latitude: rawLat, longitude: rawLng }
-    : resolveKoreaCoordinates(region, addr || place);
+    : resolveKoreaCoordinates(region, [sigungu, addr, place].filter(Boolean).join(" "));
 
   const officialUrl = stripHtml(item.url) || stripHtml(item.homepage);
   const seqStr = item.seq !== undefined ? String(item.seq).trim() : "";
@@ -169,6 +182,10 @@ export function mapKcisaCultureItem(
     (seqStr
       ? `https://www.culture.go.kr/perform/performView.do?seq=${encodeURIComponent(seqStr)}`
       : "https://www.culture.go.kr");
+
+  const rawThumb = stripHtml(item.thumbnail) || stripHtml(item.imgUrl);
+  // culture.go.kr 썸네일은 HTTPS 200 응답이 검증되었으므로 혼합 콘텐츠(Mixed Content) 방지를 위해 HTTPS로 승격합니다.
+  const imageUrl = rawThumb?.replace(/^http:\/\/www\.culture\.go\.kr\//i, "https://www.culture.go.kr/");
 
   const isAdultOnly = /맥주|치맥|주류|와인|디제이|\bdj\b|워터밤|성인/i.test(title);
 
@@ -184,7 +201,7 @@ export function mapKcisaCultureItem(
     endDate,
     category: inferFestivalCategory(title, realmName),
     officialUrl,
-    imageUrl: stripHtml(item.thumbnail) || stripHtml(item.imgUrl),
+    imageUrl,
     hasParking: false,
     hasShuttle: false,
     isPetFriendly: false,

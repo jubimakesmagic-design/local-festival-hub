@@ -64,7 +64,10 @@ export default async function AdminPage() {
 
   const [submissions, festivals, recentSyncRuns] = await Promise.all([
     db.userSubmission.findMany({ orderBy: { createdAt: "desc" } }),
-    db.festival.findMany({ orderBy: { name: "asc" } }),
+    db.festival.findMany({
+      orderBy: { name: "asc" },
+      include: { sources: { select: { name: true, type: true } } },
+    }),
     db.syncRun.findMany({ orderBy: { createdAt: "desc" }, take: 5 }),
   ]);
   const integrations = getPublicApiIntegrationStatuses();

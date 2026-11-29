@@ -289,8 +289,8 @@ describe("Standard Festival (MOIS) collector parser and mapper", () => {
               {
                 fstvlNm: "광주 추억의 충장축제",
                 opar: "금남로+충장로+5.18민주광장 일원",
-                fstvlStartDate: "2026-10-07",
-                fstvlEndDate: "2026-10-11",
+                fstvlStartDate: "2026-12-07",
+                fstvlEndDate: "2026-12-11",
                 fstvlCo: "충장 퍼레이드+K-뷰티쇼",
                 auspcInsttNm: "전남광주통합특별시 동구+충장축제위원회",
                 rdnmadr: "전남광주통합특별시 동구 금남로 220",
@@ -391,12 +391,46 @@ describe("KCISA Culture Portal collector parser and mapper", () => {
         endDate: "20261231",
         area: "경기",
         sigungu: "수원시",
+        thumbnail: "http://www.culture.go.kr/upload/test.jpg",
       },
       "문화포털",
       REF_NOW,
     );
     assert.ok(nightEvent);
     assert.equal(nightEvent.name, "2026 화성행궁 <야간개장>");
+    assert.equal(nightEvent.imageUrl, "https://www.culture.go.kr/upload/test.jpg");
+
+    const seminar = mapKcisaCultureItem(
+      {
+        seq: "113",
+        serviceName: "행사/축제",
+        realmName: "행사/축제",
+        title: "2026 관광업 AX 세미나",
+        startDate: "20261201",
+        endDate: "20261202",
+        area: "서울",
+        sigungu: "강남구",
+      },
+      "문화포털",
+      REF_NOW,
+    );
+    assert.equal(seminar, null);
+
+    const onlineEvent = mapKcisaCultureItem(
+      {
+        seq: "114",
+        serviceName: "행사/축제",
+        realmName: "행사/축제",
+        title: "온라인 캘린더 축제 이벤트",
+        startDate: "20261201",
+        endDate: "20261231",
+        area: "온라인",
+        place: "온라인",
+      },
+      "문화포털",
+      REF_NOW,
+    );
+    assert.equal(onlineEvent, null);
   });
 });
 

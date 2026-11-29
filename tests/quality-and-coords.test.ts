@@ -1,12 +1,14 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
+  extractUrlFromHtml,
   isSpecificSourceUrl,
   normalizeOfficialUrl,
   normalizeRegion,
   parsePositiveIntId,
+  stripHtml,
 } from "../src/lib/collectors/quality";
-import { resolveKoreaCoordinates } from "../src/lib/korea-coords";
+import { findUniqueRegionByDistrict, resolveKoreaCoordinates } from "../src/lib/korea-coords";
 import { formatKoreaDateRange, getMonthOverlapRanges, parseKoreaDateInput } from "../src/lib/dates";
 
 describe("URL quality and ID validation", () => {
@@ -55,6 +57,16 @@ describe("region normalization and coordinate resolution", () => {
     assert.equal(normalizeRegion("강원자치도 강릉시 경포로 365"), "강원 강릉시");
     assert.equal(normalizeRegion("경기도 광주시 곤지암읍"), "경기 광주시");
     assert.equal(normalizeRegion("전국 마포구"), "전국");
+    assert.equal(normalizeRegion("전남광주통합 여수시"), "전남 여수시");
+    assert.equal(normalizeRegion("전남광주통합 남구"), "광주 남구");
+    assert.equal(
+      stripHtml("2026 광주문화예술교육축제 &lsquo;아트날라리&rsquo; &middot; 개막"),
+      "2026 광주문화예술교육축제 ‘아트날라리’ · 개막",
+    );
+    assert.equal(
+      extractUrlFromHtml('<a href="https://www.example.go.kr/fest/2026" target="_blank">공식 홈페이지</a>'),
+      "https://www.example.go.kr/fest/2026",
+    );
   });
 
   it("checks address candidate before falling back to province center", () => {
@@ -66,6 +78,9 @@ describe("region normalization and coordinate resolution", () => {
 
     const gangdong = resolveKoreaCoordinates("서울 강동구", null);
     assert.deepEqual(gangdong, { latitude: 37.5301, longitude: 127.1238 });
+
+    assert.equal(findUniqueRegionByDistrict("마포구"), "서울 마포구");
+    assert.equal(findUniqueRegionByDistrict("중구"), null);
   });
 });
 

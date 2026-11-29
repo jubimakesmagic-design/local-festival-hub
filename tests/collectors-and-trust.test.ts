@@ -136,4 +136,46 @@ describe("sync deduplication", () => {
     );
     assert.equal(duplicate, false);
   });
+
+  it("merges same-sigungu festivals with optional district prefix or core title containment", () => {
+    assert.equal(
+      isDuplicateFestival(
+        {
+          name: "겨울빛축제",
+          region: "전남 함평군",
+          startDate: new Date("2026-11-28T00:00:00+09:00"),
+          endDate: new Date("2026-12-25T23:59:59+09:00"),
+          sourceUrl: "https://www.hampyeong.go.kr",
+        },
+        {
+          name: "함평 겨울빛축제",
+          region: "전남 함평군",
+          startDate: new Date("2026-11-27T00:00:00+09:00"),
+          endDate: new Date("2026-12-25T23:59:59+09:00"),
+          sources: [],
+        },
+      ),
+      true,
+    );
+
+    assert.equal(
+      isDuplicateFestival(
+        {
+          name: "얼음나라화천 산천어축제",
+          region: "강원 화천군",
+          startDate: new Date("2027-01-09T00:00:00+09:00"),
+          endDate: new Date("2027-01-31T23:59:59+09:00"),
+          sourceUrl: "https://www.narafestival.com",
+        },
+        {
+          name: "2027 화천산천어축제",
+          region: "강원 화천군",
+          startDate: new Date("2027-01-09T09:00:00+09:00"),
+          endDate: new Date("2027-01-31T18:00:00+09:00"),
+          sources: [],
+        },
+      ),
+      true,
+    );
+  });
 });

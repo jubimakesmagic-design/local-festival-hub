@@ -15,7 +15,13 @@ import {
   isRelevantFestivalWindow,
   mapWithConcurrency,
 } from "./http";
-import { normalizeCollectedFestival, normalizeRegion, stripHtml } from "./quality";
+import {
+  extractUrlFromHtml,
+  normalizeCollectedFestival,
+  normalizeRegion,
+  stripHtml,
+  toCompactTitleKey,
+} from "./quality";
 import { getFestivalNow, getKoreaYearMonthDay, parseTourApiDate } from "@/lib/dates";
 import { isValidKoreaCoordinate, resolveKoreaCoordinates } from "@/lib/korea-coords";
 
@@ -210,8 +216,8 @@ export class VisitKoreaCollector implements FestivalCollector {
     }
 
     const now = getFestivalNow();
-    // 이미 개막해 진행 중인 장기·계절 축제를 놓치지 않도록 60일 전부터 조회하고 현행 기간 창으로 선별합니다.
-    const lookbackStart = new Date(now.getTime() - 60 * 24 * 60 * 60 * 1000);
+    // 이미 개막해 진행 중인 축제를 포함하되 오래 전 종료된 행사는 제외하도록 30일 전부터 조회하고 현행 기간 창으로 선별합니다.
+    const lookbackStart = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
     const { compact: eventStartDate } = getKoreaYearMonthDay(lookbackStart);
     const serviceKey = encodeDataGoKrKey(apiKey);
     const baseUrl = "https://apis.data.go.kr/B551011/KorService2/searchFestival2";
@@ -278,9 +284,17 @@ export class VisitKoreaCollector implements FestivalCollector {
       })
       .filter((entry): entry is { item: TourApiItem; startDate: Date; endDate: Date } => entry !== null);
 
+    const skipDetailNames = params.skipDetailNames;
     const enrichTargetIds = new Set(
       validEntries
-        .filter((entry) => entry.endDate.getTime() >= now.getTime() && entry.item.contentid)
+        .filter((entry) => {
+          if (entry.endDate.getTime() < now.getTime() || !entry.item.contentid) return false;
+          if (skipDetailNames && entry.item.title) {
+            const key = toCompactTitleKey(entry.item.title);
+            if (key && skipDetailNames.has(key)) return false;
+          }
+          return true;
+        })
         .sort((a, b) => a.startDate.getTime() - b.startDate.getTime())
         .slice(0, MAX_DETAIL_ENRICH)
         .map((entry) => entry.item.contentid as string),
@@ -435,7 +449,7 @@ export class VisitKoreaCollector implements FestivalCollector {
       const subevent = stripHtml(introItem?.subevent);
 
       return {
-        homepage: stripHtml(commonItem?.homepage),
+        homepage: extractUrlFromHtml(commonItem?.homepage),
         overview: stripHtml(commonItem?.overview),
         parking: stripHtml(introItem?.parking),
         agelimit: stripHtml(introItem?.agelimit),

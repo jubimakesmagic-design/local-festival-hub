@@ -30,19 +30,36 @@ import type { SyncReport } from "@/lib/collectors/sync";
 import type { PublicApiIntegrationStatus } from "@/lib/collectors/config";
 import type { AdminAuthMode } from "@/lib/admin-auth";
 import { normalizeUrl } from "@/lib/collectors/quality";
+import { formatKoreaDateRange } from "@/lib/dates";
 import {
   approveSubmissionAction,
   rejectSubmissionAction,
   adjustFestivalScoreAction,
   updateFestivalStatusAction,
+  bulkUpdateFestivalStatusAction,
   runAutomatedSyncAction,
   logoutAdminAction,
   type FestivalPublishStatus,
 } from "./actions";
 
+export type AdminFestivalRow = Festival & {
+  sources?: Array<{ name: string; type: string }>;
+};
+
+const SOURCE_TYPE_SHORT_LABELS: Record<string, string> = {
+  VISIT_KOREA: "TourAPI",
+  PUBLIC_STANDARD: "표준데이터",
+  CULTURE_PORTAL: "문화포털",
+  LOCAL_GOV: "지자체",
+  NEWS: "뉴스",
+  USER_SUBMIT: "제보",
+};
+
+const ADMIN_PAGE_SIZE = 50;
+
 export interface AdminDashboardClientProps {
   initialSubmissions: UserSubmission[];
-  initialFestivals: Festival[];
+  initialFestivals: AdminFestivalRow[];
   initialSyncRuns: SyncRun[];
   integrations: PublicApiIntegrationStatus[];
   isWritable: boolean;
@@ -65,6 +82,7 @@ export function AdminDashboardClient({
 
   const [statusFilter, setStatusFilter] = useState<"ALL" | FestivalPublishStatus>("ALL");
   const [festivalQuery, setFestivalQuery] = useState("");
+  const [visibleCount, setVisibleCount] = useState(ADMIN_PAGE_SIZE);
 
   const [loadingId, setLoadingId] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<{ type: "success" | "error"; text: string } | null>(null);
@@ -129,7 +147,7 @@ export function AdminDashboardClient({
 
         if (res.festival) {
           setFestivals((prev) =>
-            [...prev, res.festival as Festival].sort((a, b) => a.name.localeCompare(b.name, "ko")),
+            [...prev, res.festival as AdminFestivalRow].sort((a, b) => a.name.localeCompare(b.name, "ko")),
           );
         }
       } else {
@@ -181,7 +199,7 @@ export function AdminDashboardClient({
     try {
       const res = await adjustFestivalScoreAction(festivalId, scoreToApply);
       if (res.success && res.festival) {
-        const updated = res.festival as Festival;
+        const updated = res.festival as AdminFestivalRow;
         showToast("success", "신뢰도 점수가 반영되었습니다.");
         setFestivals((prev) =>
           prev.map((fest) => (fest.id === festivalId ? updated : fest)),
@@ -210,7 +228,7 @@ export function AdminDashboardClient({
     try {
       const res = await updateFestivalStatusAction(festivalId, nextStatus);
       if (res.success && res.festival) {
-        const updated = res.festival as Festival;
+        const updated = res.festival as AdminFestivalRow;
         const statusLabel =
           nextStatus === "VERIFIED" ? "공개됨" : nextStatus === "NEEDS_REVIEW" ? "검토 필요" : "숨김";
         showToast("success", `축제 상태가 '${statusLabel}'(으)로 변경되었습니다.`);
@@ -249,7 +267,7 @@ export function AdminDashboardClient({
       const res = await runAutomatedSyncAction();
       if (res.success && res.report) {
         setSyncReport(res.report);
-        if (res.festivals) setFestivals(res.festivals as Festival[]);
+        if (res.festivals) setFestivals(res.festivals as AdminFestivalRow[]);
         if (res.submissions) setSubmissions(res.submissions as UserSubmission[]);
         if (res.recentSyncRuns) setSyncRuns(res.recentSyncRuns as SyncRun[]);
         const hasError = res.report.collectorStatuses?.some((s) => s.mode === "error");
@@ -304,6 +322,34 @@ export function AdminDashboardClient({
       );
     });
   }, [festivals, statusFilter, festivalQuery]);
+
+  // 4-2. 검토 대기 일괄 공개
+  const handleBulkPublishReview = async () => {
+    const targetIds = filteredFestivals
+      .filter((f) => f.status === "NEEDS_REVIEW")
+      .slice(0, 200)
+      .map((f) => f.id);
+    if (targetIds.length === 0) return;
+
+    setLoadingId("bulk-publish");
+    try {
+      const res = await bulkUpdateFestivalStatusAction(targetIds, "VERIFIED");
+      if (res.success && res.updatedIds) {
+        const idSet = new Set(res.updatedIds);
+        setFestivals((prev) =>
+          prev.map((fest) => (idSet.has(fest.id) ? { ...fest, status: "VERIFIED" } : fest)),
+        );
+        showToast("success", `검토 대기 축제 ${res.updatedCount}건을 일괄 공개 처리했습니다.`);
+      } else {
+        showToast("error", res.error || "일괄 공개 처리에 실패했습니다.");
+      }
+    } catch (e) {
+      console.error(e);
+      showToast("error", "서버 통신 중 오류가 발생했습니다.");
+    } finally {
+      setLoadingId(null);
+    }
+  };
 
   const getFestivalStatusBadge = (status: string) => {
     if (status === "VERIFIED") {
@@ -720,7 +766,10 @@ export function AdminDashboardClient({
                     <button
                       key={tab.key}
                       type="button"
-                      onClick={() => setStatusFilter(tab.key)}
+                      onClick={() => {
+                        setStatusFilter(tab.key);
+                        setVisibleCount(ADMIN_PAGE_SIZE);
+                      }}
                       className={`h-8 cursor-pointer rounded-md border px-2.5 text-xs font-semibold transition-colors ${
                         statusFilter === tab.key
                           ? "border-primary bg-primary text-primary-foreground"
@@ -736,7 +785,10 @@ export function AdminDashboardClient({
                   <Input
                     type="search"
                     value={festivalQuery}
-                    onChange={(e) => setFestivalQuery(e.target.value)}
+                    onChange={(e) => {
+                      setFestivalQuery(e.target.value);
+                      setVisibleCount(ADMIN_PAGE_SIZE);
+                    }}
                     placeholder="축제명·지역 검색"
                     aria-label="관리자 축제 검색"
                     className="!h-9 pl-8 !text-xs"
@@ -746,13 +798,37 @@ export function AdminDashboardClient({
               </search>
             </div>
 
+            {statusFilter === "NEEDS_REVIEW" && filteredFestivals.length > 0 && isWritable && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/25 bg-amber-500/10 px-3.5 py-2.5 text-xs">
+                <span className="font-medium text-amber-800 dark:text-amber-300">
+                  현재 필터된 검토 대기 축제 <strong>{filteredFestivals.length}건</strong>을 한 번에 공개 상태로 전환할 수 있습니다.
+                </span>
+                <button
+                  type="button"
+                  disabled={loadingId !== null}
+                  onClick={handleBulkPublishReview}
+                  className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-600 px-3 text-xs font-semibold text-white transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  <Eye size={13} />
+                  <span>
+                    {loadingId === "bulk-publish"
+                      ? "일괄 공개 중..."
+                      : `검토 대기 일괄 공개 (${Math.min(filteredFestivals.length, 200)}건)`}
+                  </span>
+                </button>
+              </div>
+            )}
+
             {filteredFestivals.length > 0 ? (
               <div className="space-y-3">
-                {filteredFestivals.map((fest) => {
+                {filteredFestivals.slice(0, visibleCount).map((fest) => {
                   const hasPendingScore =
                     tempScores[fest.id] !== undefined &&
                     tempScores[fest.id] !== "" &&
                     tempScores[fest.id] !== fest.trustScore;
+                  const sourceBadges = Array.from(
+                    new Set((fest.sources || []).map((s) => SOURCE_TYPE_SHORT_LABELS[s.type] || s.type)),
+                  );
 
                   return (
                     <div
@@ -764,6 +840,17 @@ export function AdminDashboardClient({
                           {getFestivalStatusBadge(fest.status)}
                           <span className="rounded-md bg-primary/10 px-2 py-0.5 text-primary">{fest.category}</span>
                           <span className="text-muted-foreground">{fest.region}</span>
+                          <span className="text-muted-foreground">
+                            · {formatKoreaDateRange(fest.startDate, fest.endDate, "dot")}
+                          </span>
+                          {sourceBadges.map((label) => (
+                            <span
+                              key={label}
+                              className="rounded border border-border bg-secondary/70 px-1.5 py-0.5 text-[11px] font-semibold text-foreground"
+                            >
+                              {label}
+                            </span>
+                          ))}
                         </div>
                         <div className="flex items-center gap-2">
                           <Link
@@ -847,6 +934,19 @@ export function AdminDashboardClient({
                     </div>
                   );
                 })}
+                {filteredFestivals.length > visibleCount && (
+                  <div className="flex justify-center pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setVisibleCount((prev) => prev + ADMIN_PAGE_SIZE)}
+                      className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-background px-5 text-xs font-semibold text-foreground transition-colors hover:bg-secondary"
+                    >
+                      <span>
+                        더 보기 ({visibleCount} / {filteredFestivals.length}건 표시 중)
+                      </span>
+                    </button>
+                  </div>
+                )}
               </div>
             ) : (
               <div className="rounded-lg border border-dashed border-border bg-secondary/15 p-8 text-center text-sm text-muted-foreground">

@@ -189,10 +189,27 @@ export default async function Home({ searchParams }: PageProps) {
     orderBy = [{ trustScore: "desc" }, { startDate: "asc" }, { id: "asc" }];
   }
 
-  const rawFestivals = await db.festival.findMany({
-    where,
-    orderBy,
-  });
+  const [rawFestivals, latestSyncRun] = await Promise.all([
+    db.festival.findMany({
+      where,
+      orderBy,
+    }),
+    db.syncRun.findFirst({
+      orderBy: { createdAt: "desc" },
+      select: { createdAt: true },
+    }),
+  ]);
+
+  const formattedLastSync = latestSyncRun
+    ? new Intl.DateTimeFormat("ko-KR", {
+        timeZone: "Asia/Seoul",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false,
+      }).format(new Date(latestSyncRun.createdAt))
+    : null;
 
   const enrichedFestivals = rawFestivals.map((fest) => {
     let distanceKm: number | null = null;
@@ -248,9 +265,14 @@ export default async function Home({ searchParams }: PageProps) {
         <section className="mb-5 border-b border-border pb-5 md:mb-6 md:pb-6">
           <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-end">
             <div className="max-w-3xl">
-              <div className="mb-2 flex items-center gap-2 text-sm font-medium text-primary">
+              <div className="mb-2 flex flex-wrap items-center gap-2 text-sm font-medium text-primary">
                 <MapPin size={16} className="shrink-0" />
                 <span>전국 로컬 축제 안내</span>
+                {formattedLastSync && (
+                  <span className="rounded-md border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                    공공데이터 동기화 {formattedLastSync}
+                  </span>
+                )}
               </div>
               <h1 className="text-2xl font-bold leading-tight tracking-normal text-foreground md:text-3xl">
                 날짜와 지역에 맞는 동네축제를 찾아보세요

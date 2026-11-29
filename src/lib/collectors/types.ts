@@ -42,6 +42,8 @@ export interface CollectedFestival {
 export interface CollectParams {
   region?: string;
   category?: string;
+  /** 이미 DB에 공식 URL·설명·세부 프로그램이 충분히 채워진 축제의 정규화 이름 집합 (상세 API 중복 호출 절감용) */
+  skipDetailNames?: Set<string>;
 }
 
 export type CollectorRunMode = "live" | "fallback" | "unconfigured";

@@ -169,6 +169,7 @@ export async function approveSubmissionAction(submissionId: number, customScore?
         },
       });
 
+      const createdSources: Array<{ name: string; type: string }> = [];
       if (normalizedSourceUrl) {
         await tx.festivalSource.create({
           data: {
@@ -179,9 +180,10 @@ export async function approveSubmissionAction(submissionId: number, customScore?
             type: "USER_SUBMIT",
           },
         });
+        createdSources.push({ name: "사용자 제보 출처", type: "USER_SUBMIT" });
       }
 
-      return festival;
+      return { ...festival, sources: createdSources };
     });
 
     if (!result) {
@@ -268,6 +270,7 @@ export async function adjustFestivalScoreAction(festivalId: number, newScore: nu
         trustScore: roundedScore,
         status: nextStatus,
       },
+      include: { sources: { select: { name: true, type: true } } },
     });
 
     revalidatePath("/");
@@ -304,6 +307,7 @@ export async function updateFestivalStatusAction(
     const updated = await db.festival.update({
       where: { id: festivalId },
       data: { status },
+      include: { sources: { select: { name: true, type: true } } },
     });
 
     revalidatePath("/");
@@ -321,6 +325,53 @@ export async function updateFestivalStatusAction(
 }
 
 /**
+ * 4-2. 필터링된 여러 축제의 노출 상태를 일괄 변경합니다 (검토 대기 일괄 공개 등).
+ */
+export async function bulkUpdateFestivalStatusAction(
+  festivalIds: number[],
+  status: FestivalPublishStatus,
+) {
+  const guard = await guardAdminWrite();
+  if (!guard.ok) {
+    return { success: false, error: guard.error };
+  }
+
+  if (!["VERIFIED", "NEEDS_REVIEW", "REJECTED"].includes(status)) {
+    return { success: false, error: "올바르지 않은 상태 값입니다." };
+  }
+
+  const uniqueIds = Array.from(
+    new Set(
+      festivalIds.filter((id) => Number.isSafeInteger(id) && id >= 1 && id <= 2_147_483_647),
+    ),
+  ).slice(0, 200);
+
+  if (uniqueIds.length === 0) {
+    return { success: false, error: "변경할 축제가 선택되지 않았습니다." };
+  }
+
+  try {
+    const result = await db.festival.updateMany({
+      where: { id: { in: uniqueIds } },
+      data: { status },
+    });
+
+    revalidatePath("/");
+    revalidatePath("/admin");
+
+    return {
+      success: true,
+      updatedCount: result.count,
+      updatedIds: uniqueIds,
+      status,
+    };
+  } catch (error) {
+    console.error("[AdminAction] 축제 일괄 상태 변경 오류:", error);
+    return { success: false, error: "일괄 상태 변경 중 오류가 발생했습니다." };
+  }
+}
+
+/**
  * 5. 공공 API 및 외부 소스에서 축제를 자동 수집하고 자율 검증 및 중복 병합을 실행합니다.
  */
 export async function runAutomatedSyncAction() {
@@ -333,7 +384,10 @@ export async function runAutomatedSyncAction() {
     const report = await syncFestivals({ trigger: "manual" });
 
     const [festivals, submissions, recentSyncRuns] = await Promise.all([
-      db.festival.findMany({ orderBy: { name: "asc" } }),
+      db.festival.findMany({
+        orderBy: { name: "asc" },
+        include: { sources: { select: { name: true, type: true } } },
+      }),
       db.userSubmission.findMany({ orderBy: { createdAt: "desc" } }),
       db.syncRun.findMany({ orderBy: { createdAt: "desc" }, take: 5 }),
     ]);

@@ -294,6 +294,13 @@ export function isValidKoreaCoordinate(latitude?: number | null, longitude?: num
   return latitude >= 32.5 && latitude <= 39.0 && longitude >= 124.0 && longitude <= 132.0;
 }
 
+export function findUniqueRegionByDistrict(district?: string | null): string | null {
+  const trimmed = district?.trim();
+  if (!trimmed) return null;
+  const matches = Object.keys(REGION_COORDS).filter((key) => key.split(" ")[1] === trimmed);
+  return matches.length === 1 ? matches[0] : null;
+}
+
 export function resolveKoreaCoordinates(
   region?: string | null,
   address?: string | null,

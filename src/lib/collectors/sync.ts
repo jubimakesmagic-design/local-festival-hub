@@ -23,8 +23,9 @@ import {
   normalizeCollectedFestival,
   normalizeRegion,
   normalizeUrl,
+  toCompactTitleKey,
 } from "./quality";
-import { isValidDate, normalizeDateRange } from "@/lib/dates";
+import { getFestivalNow, isValidDate, normalizeDateRange } from "@/lib/dates";
 import { isValidKoreaCoordinate, resolveKoreaCoordinates } from "@/lib/korea-coords";
 import { Festival, FestivalProgram, FestivalSource } from "@prisma/client";
 
@@ -104,6 +105,19 @@ function stripLeadingProvince(normalizedName: string) {
   return stripped.length >= 3 ? stripped : normalizedName;
 }
 
+function extractDistrictStem(region: string): string | null {
+  const parts = normalizeRegion(region).split(" ");
+  if (parts.length < 2) return null;
+  const stem = parts[1].replace(/[시군구]$/, "");
+  return stem.length >= 2 ? stem : null;
+}
+
+function stripDistrictStem(normalizedName: string, stem: string): string {
+  if (!stem) return normalizedName;
+  const stripped = normalizedName.replace(new RegExp(stem, "g"), "");
+  return stripped.length >= 2 ? stripped : normalizedName;
+}
+
 function computeRawSimilarity(left: string, right: string) {
   if (!left || !right) return 0;
   if (left === right) return 1;
@@ -119,7 +133,12 @@ function computeRawSimilarity(left: string, right: string) {
   return union === 0 ? 0 : intersection / union;
 }
 
-export function getNameSimilarity(a: string, b: string, sameRegion = false) {
+export function getNameSimilarity(
+  a: string,
+  b: string,
+  sameRegion = false,
+  sharedDistrictStem?: string | null,
+) {
   const left = normalizeNameForMatch(a);
   const right = normalizeNameForMatch(b);
 
@@ -131,6 +150,15 @@ export function getNameSimilarity(a: string, b: string, sameRegion = false) {
       stripLeadingProvince(right),
     );
     score = Math.max(score, strippedScore);
+  }
+
+  if (sharedDistrictStem) {
+    // 같은 시군구 내에서는 "함평 겨울빛축제"↔"겨울빛축제", "임실 산타축제"↔"산타축제"처럼 시군구명 유무 차이를 보정합니다.
+    const districtStrippedScore = computeRawSimilarity(
+      stripDistrictStem(left, sharedDistrictStem),
+      stripDistrictStem(right, sharedDistrictStem),
+    );
+    score = Math.max(score, districtStrippedScore);
   }
 
   return score;
@@ -170,7 +198,19 @@ export function isDuplicateFestival(
   existing: Pick<ExistingFestival, "name" | "region" | "startDate" | "endDate" | "sources">,
 ): boolean {
   const regionMatches = hasRegionOverlap(scraped.region, existing.region);
-  const nameScore = getNameSimilarity(scraped.name, existing.name, regionMatches);
+  const normalizedScrapedRegion = normalizeRegion(scraped.region);
+  const normalizedExistingRegion = normalizeRegion(existing.region);
+  const sameDistrict =
+    normalizedScrapedRegion === normalizedExistingRegion &&
+    normalizedScrapedRegion.includes(" ");
+  const sharedDistrictStem = sameDistrict ? extractDistrictStem(normalizedScrapedRegion) : null;
+
+  const nameScore = getNameSimilarity(
+    scraped.name,
+    existing.name,
+    regionMatches,
+    sharedDistrictStem,
+  );
   const datesMatch = datesOverlapOrNear(
     scraped.startDate,
     scraped.endDate,
@@ -193,6 +233,16 @@ export function isDuplicateFestival(
 
   if (nameScore >= 0.82 && datesMatch) return true;
   if (nameScore >= 0.68 && regionMatches && datesMatch) return true;
+
+  // 같은 시군구 + 같은 기간에서 핵심 명칭(4자 이상)이 포함되는 경우(예: "얼음나라화천 산천어축제" ↔ "2027 화천산천어축제") 병합
+  if (sameDistrict && datesMatch) {
+    const left = normalizeNameForMatch(scraped.name);
+    const right = normalizeNameForMatch(existing.name);
+    const minLen = Math.min(left.length, right.length);
+    if (minLen >= 4 && (left.includes(right) || right.includes(left))) {
+      return true;
+    }
+  }
 
   return false;
 }
@@ -322,13 +372,33 @@ async function runSyncFestivalsInternal(options: SyncFestivalsOptions): Promise<
   };
 
   const collectors = options.collectors || createDefaultCollectors();
+  const syncNow = getFestivalNow();
+
+  // 기존 DB 축제를 먼저 조회해, 이미 상세 정보(공식 URL + 설명 + 프로그램)가 채워진 축제는
+  // 반복 동기화 시 TourAPI 상세 API를 중복 호출하지 않도록 skipDetailNames로 전달합니다.
+  const existingFestivals = await db.festival.findMany({
+    include: {
+      sources: true,
+      programs: true,
+    },
+  });
+
+  const skipDetailNames = new Set<string>();
+  for (const fest of existingFestivals) {
+    if (fest.officialUrl && fest.description && fest.programs.length > 0) {
+      const key = toCompactTitleKey(fest.name);
+      if (key) skipDetailNames.add(key);
+    }
+  }
+
+  const collectParams = { skipDetailNames };
 
   const collectedBySource = await Promise.all(
     collectors.map(async (collector) => {
       try {
         const runResult = collector.collectWithStatus
-          ? await collector.collectWithStatus({})
-          : { items: await collector.collect({}), mode: "live" as const };
+          ? await collector.collectWithStatus(collectParams)
+          : { items: await collector.collect(collectParams), mode: "live" as const };
 
         report.collectorStatuses.push({
           id: collector.id,
@@ -402,13 +472,6 @@ async function runSyncFestivalsInternal(options: SyncFestivalsOptions): Promise<
     return report;
   }
 
-  const existingFestivals = await db.festival.findMany({
-    include: {
-      sources: true,
-      programs: true,
-    },
-  });
-
   for (const scraped of allCollected) {
     const matched = existingFestivals.find((existing) => isDuplicateFestival(scraped, existing));
 
@@ -419,8 +482,19 @@ async function runSyncFestivalsInternal(options: SyncFestivalsOptions): Promise<
           : scraped.description || matched.description || null;
 
       const updatedImageUrl = (() => {
-        if (matched.imageUrl && !isLikelyStockImage(matched.imageUrl)) return matched.imageUrl;
-        if (scraped.imageUrl && !isLikelyStockImage(scraped.imageUrl)) return scraped.imageUrl;
+        const existingValid = matched.imageUrl && !isLikelyStockImage(matched.imageUrl);
+        const scrapedValid = scraped.imageUrl && !isLikelyStockImage(scraped.imageUrl);
+        // 기존 이미지가 http://이고 새 이미지가 https://이면 혼합 콘텐츠 방지를 위해 HTTPS로 업그레이드합니다.
+        if (
+          existingValid &&
+          scrapedValid &&
+          matched.imageUrl!.startsWith("http://") &&
+          scraped.imageUrl!.startsWith("https://")
+        ) {
+          return scraped.imageUrl!;
+        }
+        if (existingValid) return matched.imageUrl!;
+        if (scrapedValid) return scraped.imageUrl!;
         return null;
       })();
 
@@ -591,6 +665,12 @@ async function runSyncFestivalsInternal(options: SyncFestivalsOptions): Promise<
       );
 
       const status = trustScore >= 70 ? "VERIFIED" : "NEEDS_REVIEW";
+
+      // 이미 종료된 축제가 검토 보류(NEEDS_REVIEW)로 쌓여 관리자 검토함을 오염시키지 않도록 건너뜁니다.
+      if (status === "NEEDS_REVIEW" && scraped.endDate.getTime() < syncNow.getTime()) {
+        report.skippedCount++;
+        continue;
+      }
 
       if (status === "VERIFIED") {
         report.createdVerifiedCount++;

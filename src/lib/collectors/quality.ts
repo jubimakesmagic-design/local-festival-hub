@@ -49,11 +49,43 @@ function decodeHtmlEntities(value: string) {
       .replace(/&gt;/g, ">")
       .replace(/&quot;/g, '"')
       .replace(/&#39;|&apos;/g, "'")
-      .replace(/&nbsp;/g, " ");
+      .replace(/&lsquo;/g, "‘")
+      .replace(/&rsquo;/g, "’")
+      .replace(/&ldquo;/g, "“")
+      .replace(/&rdquo;/g, "”")
+      .replace(/&middot;/g, "·")
+      .replace(/&ndash;/g, "–")
+      .replace(/&mdash;/g, "—")
+      .replace(/&bull;/g, "•")
+      .replace(/&hellip;/g, "…")
+      .replace(/&nbsp;/g, " ")
+      .replace(/&#(\d+);/g, (_, code: string) => {
+        const n = Number(code);
+        return Number.isFinite(n) && n >= 32 && n <= 0x10ffff ? String.fromCodePoint(n) : "";
+      })
+      .replace(/&#x([0-9a-fA-F]+);/g, (_, hex: string) => {
+        const n = parseInt(hex, 16);
+        return Number.isFinite(n) && n >= 32 && n <= 0x10ffff ? String.fromCodePoint(n) : "";
+      });
     if (next === decoded) break;
     decoded = next;
   }
   return decoded;
+}
+
+/**
+ * TourAPI detailCommon2.homepage처럼 <a href="https://...">공식 홈페이지</a> 형태로 들어온 HTML에서
+ * 실제 링크 URL을 먼저 추출하고, 일반 텍스트 URL은 stripHtml로 정규화합니다.
+ */
+export function extractUrlFromHtml(value?: string | null): string | undefined {
+  if (!value) return undefined;
+  const decoded = decodeHtmlEntities(value);
+  const hrefMatch = decoded.match(/href\s*=\s*["']([^"']+)["']/i);
+  if (hrefMatch?.[1]) {
+    const fromHref = normalizeUrl(hrefMatch[1]);
+    if (fromHref) return fromHref;
+  }
+  return normalizeUrl(decoded);
 }
 
 export function stripHtml(value?: string | null): string | undefined {
@@ -187,8 +219,8 @@ export function normalizeRegion(region?: string | null): string {
   let normalizedProvince =
     PROVINCE_ALIASES.find(([pattern]) => pattern.test(province))?.[1] || province;
 
-  // 공공데이터포털 표준데이터의 '전남광주통합특별시' 표기를 자치구/시군 기준으로 정규화합니다.
-  if (province === "전남광주통합특별시") {
+  // 공공데이터포털 표준데이터·문화포털의 '전남광주통합(특별시)' 표기를 자치구/시군 기준으로 정규화합니다.
+  if (/^전남광주통합(?:특별시|시)?$/.test(province)) {
     const second = parts[1] || "";
     normalizedProvince = /^(?:동구|서구|남구|북구|광산구)$/.test(second) ? "광주" : "전남";
   }
@@ -221,6 +253,14 @@ export function normalizeRegion(region?: string | null): string {
   }
 
   return `${normalizedProvince} ${candidateDistrict}`;
+}
+
+export function toCompactTitleKey(value: string): string {
+  return (stripHtml(value) || value)
+    .toLowerCase()
+    .replace(/20\d{2}/g, "")
+    .replace(/제\s*\d+\s*회/g, "")
+    .replace(/[^가-힣a-z0-9]/g, "");
 }
 
 export function normalizeCollectedFestival(item: CollectedFestival): CollectedFestival {
