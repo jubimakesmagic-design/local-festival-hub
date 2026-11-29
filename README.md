@@ -2,44 +2,43 @@
 
 > **대한민국 17개 시도 구석구석의 지역 축제, 동네 장터, 계절 문화 행사를 공식 공공데이터 OpenAPI 기반으로 한눈에 찾고 제보하는 로컬 축제 허브**
 
-공식 공공 OpenAPI 6종(한국관광공사 TourAPI `KorService2`, 행정안전부·전국 226개 지자체 `전국문화축제표준데이터`, 한국문화정보원 `문화포털`, `서울 열린데이터광장`, `경기데이터드림`, `부산축제정보서비스`)과 선택적 보도자료·뉴스 보조 수집, 사용자 제보를 결합해 **출처 교차 검증(Trust Score)** 및 **관리자 검수 흐름**으로 검증된 축제 정보를 제공합니다.
+**English summary:** Local Festival Hub is an open-source Next.js app that aggregates Korean regional festivals from official government OpenAPIs (TourAPI, MOIS Standard Data, KCISA Culture Portal, Lofin365 Budgets, Metro APIs) with cross-source trust scoring, budget/contest/prize extraction, and daily GitHub Actions sync.
+
+[Live demo](https://local-festival-hub.vercel.app) · [Report an issue](https://github.com/jubimakesmagic-design/local-festival-hub/issues) · [Contributing](./CONTRIBUTING.md) · [Security](./SECURITY.md)
 
 ---
 
-## 🛠️ 기술 스택
+## 🛠️ 기술 스택 및 공식 공공데이터 연동
 
 - **Framework:** Next.js `16.2.6` (App Router, `src/proxy.ts`), React `19.2.4`, TypeScript
 - **Styling:** Tailwind CSS v4 (`@custom-variant dark` + `<meta name="color-scheme">`), 모바일·시니어 친화 고대비 반응형 UI
-- **Database & ORM:** SQLite (`prisma/dev.db`), Prisma ORM `7.8.0` (`@prisma/adapter-better-sqlite3`, `better-sqlite3`)
-- **Official Public OpenAPI Collectors (6종):**
-  1. 한국관광공사 국문 관광정보 서비스 2.0 `KorService2` (`searchFestival2` 전체 페이지네이션 + `detailCommon2`·`detailIntro2`·`detailInfo2` 세부 프로그램)
-  2. 행정안전부·전국 226개 기초지자체 `전국문화축제표준데이터` (`tn_pubr_public_cltur_fstvl_api` 전체 페이지네이션)
-  3. 한국문화정보원 문화포털 `한눈에보는문화정보조회` (`B553457/cultureinfo/period2`)
-  4. 서울 열린데이터광장 `서울시 문화행사 정보` (`culturalEventInfo` 축제 5개 분류 전체)
-  5. 경기데이터드림 `경기도 문화 행사 현황` (`GGCULTUREVENTSTUS`)
-  6. 부산광역시 `부산축제정보서비스` (`6260000/FestivalService/getFestivalKr`)
-- **Optional Supplementary:** Google Gemini `gemini-2.5-flash` 기반 RSS 보조 추출 (`GEMINI_API_KEY`)
+- **Database & ORM:** SQLite (`prisma/dev.db`, `DELETE` 저널 모드), Prisma ORM `7.8.0` (`@prisma/adapter-better-sqlite3`, `better-sqlite3`)
+- **Official Public OpenAPI & Open Data (7종):**
+  1. 한국관광공사 국문 관광정보 서비스 2.0 `KorService2` (`searchFestival2` + `detailCommon2`·`detailIntro2`)
+  2. 행정안전부·전국 226개 기초지자체 `전국문화축제표준데이터` (`tn_pubr_public_cltur_fstvl_api`)
+  3. 한국문화정보원 문화포털 `한눈에보는문화정보조회` (`B553457/cultureinfo/period2`, `serviceTp=B`)
+  4. 행정안전부 지방재정365 `행사축제원가회계정보` (`EVFTCT`, 광역 5억↑·기초 3억↑ 공시 사업비 자동 매칭)
+  5. 부산광역시 `부산축제정보서비스` (`6260000/FestivalService/getFestivalKr`)
+  6. 서울 열린데이터광장 `서울시 문화행사 정보` (`culturalEventInfo`, 선택 키)
+  7. 경기데이터드림 `경기도 문화 행사 현황` (`GGCULTUREVENTSTUS`, 선택 키)
+- **규모·대회·경품 보강:** 문체부 지정 `문화관광축제`·`명예문화관광축제` 매칭 + 진행·개막 임박 축제의 공식 홈페이지 및 Google News 보도자료 RSS 기반 경품·전국대회·환급 근거 추출
 
 ---
 
 ## ✨ 주요 기능
 
 1. **다차원 검색 & 시니어 친화 필터 (`/`):**
-   - 전국 17개 광역자치단체 접두사 필터, 개최 월(3개년 자동 오버랩), 방문 기간(열린 구간·범위 검색), 분야, 진행 상태, 편의정보(주차·셔틀·반려동물·아이 동반)
-   - 브라우저 GPS 기반 **내 주변 찾기** (Haversine 거리 계산 및 거리순 정렬)
+   - 전국 17개 시도 접두사 필터, 개최 월(3개년 자동 오버랩), 방문 기간, 분야, 진행 상태, 편의정보(주차·셔틀·반려동물·아이 동반)
+   - **규모 · 대회 · 경품 필터 & 정렬:** `대형·예산 축제`, `전국대회·경연`, `경품·이벤트 혜택` 필터 및 `규모·대회·경품순`, `공시 예산 큰 순`, GPS 기반 `내 주변 가까운 순` 정렬
    - 모바일 바텀시트 `<dialog closedby="any">` 필터 및 실시간 매칭 건수 표시
-2. **축제 상세 & 위치 안내 (`/festivals/[id]`):**
-   - 시간대별 세부 프로그램 표, 공식 홈페이지·참고 출처 검증 링크, 신뢰도 배지
-   - 위경도 기반 OpenStreetMap 임베드 지도(시군구 중심 좌표 사용 시 대략적 위치 안내 포함) + 주소 복사 + 카카오맵·네이버 지도 바로가기
-   - 비동기 세션 1회 조회수 기록(`POST /api/festivals/[id]/view`) 및 관리자 전용 비공개 미리보기
-3. **주민·관계자 축제 제보 (`/submit`):**
-   - 네이티브 날짜 선택기, 행정구역 자동완성, 출처 URL 검증, 연락처 비공개 고지
-   - 읽기 전용 서버리스 배포 환경에서는 쓰기 불가 상태를 자동 감지해 안내
-4. **관리자 대시보드 & 실시간 자동 수집 (`/admin`, `/api/cron/sync`, `/api/health`, `npm run sync`):**
-   - `ADMIN_PASSWORD` 기반 만료 시각 서명 HMAC-SHA256 `httpOnly` 세션 쿠키 인증 및 로그인 시도 제한
-   - **공공 OpenAPI 6종 연동 현황판** 및 **최근 동기화 이력(`SyncRun`)** 조회
-   - 제보 승인·반려, 축제 공개/검토 필요/숨김 전환, 신뢰도 수동 조정
-   - 스케줄러(`vercel.json` 매일 06:00 KST → `GET`/`POST /api/cron/sync`) 및 CLI(`npm run sync`) 기반 다중 수집·실좌표 업그레이드·세부 프로그램 자동 병합
+2. **축제 상세 & 규모·혜택 근거 안내 (`/festivals/[id]`):**
+   - **규모 · 후원 · 전국대회 · 경품 혜택** 전용 카드(지방재정365 공시 총사업비, 문체부 지정, 주최·후원기관, 공식 홈페이지·언론 보도 근거 링크)
+   - 시간대별 세부 프로그램 표, 공식 홈페이지·참고 출처 교차 검증, OpenStreetMap 임베드 지도 + 주소 복사 + 카카오맵·네이버 지도 바로가기
+3. **주민·관계자 축제 제보 & 관리자 대시보드 (`/submit`, `/admin`, `/api/health`):**
+   - `ADMIN_PASSWORD` 기반 HMAC-SHA256 `httpOnly` 세션 쿠키 인증 및 로그인 시도 제한
+   - **공식 공공 OpenAPI 연동 현황판**, **최근 동기화 이력(`SyncRun`)**, 출처 배지, 50건 페이지네이션, `검토 대기 일괄 공개`
+4. **운영 자동 동기화 (GitHub Actions → Vercel):**
+   - `.github/workflows/daily-sync.yml`이 매일 오전 6시(KST) 또는 수동 실행 시 `npm run sync`를 돌려 최신 `prisma/dev.db`를 검증(`DELETE` 저널 모드·최소 공개 건수 확인) 후 `master`에 자동 반영하고 Vercel을 재배포합니다.
 
 ---
 
@@ -56,7 +55,7 @@ cp -n .env.example .env
 npx prisma migrate deploy
 npm run db:seed
 
-# 4. 실시간 공공데이터 OpenAPI 수집 실행 (API 키 설정 후)
+# 4. 실시간 공공데이터 수집 + 예산·경품 보강 실행
 npm run sync
 
 # 5. 개발 서버 실행 (http://localhost:3000)
@@ -69,14 +68,23 @@ npm test
 
 ---
 
-## 🔐 주요 환경변수 (`.env`)
+## 🔐 주요 환경변수 (`.env` / GitHub Secrets / Vercel)
 
-| 변수명 | 필수 여부 | 설명 |
+| 변수명 | 용도 | 설명 |
 | :--- | :---: | :--- |
-| `DATABASE_URL` | 기본 제공 | 기본값 `file:./prisma/dev.db` (`src/lib/db.ts`에서 상대경로 자동 보정 및 읽기 전용 환경 감지) |
-| `ADMIN_PASSWORD` | 운영 필수 | `/admin` 로그인 비밀번호. 로컬 개발에서는 미설정 시 개발 편의 모드로 동작 |
-| `CRON_SECRET` | 선택 | `/api/cron/sync` 호출 시 `Authorization: Bearer <secret>` 검증용 (미설정 시 `ADMIN_PASSWORD` 사용) |
-| `DATA_GO_KR_API_KEY` | 실시간 수집 권장 | 공공데이터포털 일반 인증키 **1개**로 TourAPI `KorService2` · 전국문화축제표준데이터 · 문화포털 · 부산축제 API 4종 동시 활성화 |
+| `DATABASE_URL` | 기본 제공 | 기본값 `file:./prisma/dev.db` (읽기 전용 서버리스 환경 자동 감지) |
+| `DATA_GO_KR_API_KEY` | 실시간 수집 권장 | 공공데이터포털 일반 인증키 **1개**로 TourAPI · 표준데이터 · 문화포털 · 부산축제 4종 동시 활성화 (GitHub Actions Secrets 등록 시 매일 자동 갱신) |
+| `ADMIN_PASSWORD` | 운영 `/admin` 필수 | `/admin` 로그인 비밀번호 (운영 미설정 시 공개 화면은 정상 노출, `/admin`만 잠금) |
+| `LOFIN365_API_KEY` | 선택 | 지방재정365 OpenAPI 직접 호출 키 (미설정 시 공개 데이터 시트 JSON으로 자동 연동) |
 | `SEOUL_OPEN_API_KEY` | 선택 | 서울 열린데이터광장 `culturalEventInfo` 무료 인증키 |
 | `GYEONGGI_OPEN_API_KEY` | 선택 | 경기데이터드림 `GGCULTUREVENTSTUS` 무료 인증키 |
-| `GEMINI_API_KEY` | 선택 | Google AI Studio API 키 — 지자체·지역 뉴스 RSS 보조 추출용 |
+| `CRON_SECRET` | 선택 | 쓰기 가능 DB 환경에서 `/api/cron/sync` Bearer 인증용 |
+| `GEMINI_API_KEY` | 선택 | Google AI Studio API 키 — 뉴스/고시공고 RSS 보조 추출용 |
+
+---
+
+## Contributing, Security & License
+
+- **Contributing:** See [CONTRIBUTING.md](./CONTRIBUTING.md) before opening an issue or pull request.
+- **Security:** Please do not open public issues for sensitive vulnerabilities. See [SECURITY.md](./SECURITY.md).
+- **License:** Released under the [MIT License](./LICENSE).

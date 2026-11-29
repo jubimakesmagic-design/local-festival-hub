@@ -1,0 +1,78 @@
+name: Daily Public Festival Sync
+
+on:
+  schedule:
+    # 매일 오전 06:00 KST (UTC 21:00) 자동 실행
+    - cron: "0 21 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: daily-festival-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: master
+          fetch-depth: 1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate Prisma client
+        run: npx prisma generate
+
+      - name: Sync official Korean public festival APIs and perks
+        env:
+          DATABASE_URL: "file:./prisma/dev.db"
+          DATA_GO_KR_API_KEY: ${{ secrets.DATA_GO_KR_API_KEY }}
+          SEOUL_OPEN_API_KEY: ${{ secrets.SEOUL_OPEN_API_KEY }}
+          GYEONGGI_OPEN_API_KEY: ${{ secrets.GYEONGGI_OPEN_API_KEY }}
+          LOFIN365_API_KEY: ${{ secrets.LOFIN365_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: npm run sync
+
+      - name: Verify SQLite integrity and serverless DELETE journal mode
+        run: |
+          rm -f prisma/dev.db-wal prisma/dev.db-shm
+          node -e '
+            const Database = require("better-sqlite3");
+            const db = new Database("prisma/dev.db");
+            const mode = db.pragma("journal_mode", { simple: true });
+            const verified = db.prepare("SELECT COUNT(*) as c FROM Festival WHERE status = ?").get("VERIFIED").c;
+            const budgets = db.prepare("SELECT COUNT(*) as c FROM Festival WHERE budgetManwon IS NOT NULL").get().c;
+            db.close();
+            console.log("SQLite check:", { mode, verified, budgets });
+            if (mode !== "delete") {
+              throw new Error("SQLite journal_mode must stay delete for Vercel read-only FS, got: " + mode);
+            }
+            if (verified < 100) {
+              throw new Error("Aborting commit: unexpectedly low verified festival count (" + verified + ")");
+            }
+          '
+
+      - name: Commit and push updated SQLite snapshot
+        run: |
+          if git diff --quiet prisma/dev.db; then
+            echo "No database changes to commit."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add prisma/dev.db
+          git commit -m "chore(sync): daily public festival data snapshot ($(TZ=Asia/Seoul date +'%Y-%m-%d %H:%M KST'))"
+          git push origin master

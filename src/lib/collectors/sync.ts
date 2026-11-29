@@ -944,6 +944,18 @@ async function saveSyncRunLog(trigger: string, report: SyncReport) {
         statusesJson: JSON.stringify(report.collectorStatuses),
       },
     });
+
+    // 일일 자동 동기화가 장기간 누적되어 SQLite 파일이 불필요하게 커지지 않도록 최근 30건만 유지합니다.
+    const oldRuns = await db.syncRun.findMany({
+      orderBy: { createdAt: "desc" },
+      skip: 30,
+      select: { id: true },
+    });
+    if (oldRuns.length > 0) {
+      await db.syncRun.deleteMany({
+        where: { id: { in: oldRuns.map((r) => r.id) } },
+      });
+    }
   } catch (error) {
     console.error("[SyncEngine] SyncRun 로그 기록 실패:", error);
   }
