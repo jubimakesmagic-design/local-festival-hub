@@ -31,6 +31,7 @@ describe("seeded SQLite database integrity", () => {
     assert.equal(indexNames.has("FestivalSource_festivalId_idx"), true);
     assert.equal(indexNames.has("FestivalProgram_festivalId_idx"), true);
     assert.equal(indexNames.has("UserSubmission_status_createdAt_idx"), true);
+    assert.equal(indexNames.has("SyncRun_createdAt_idx"), true);
   });
 
   it("covers all 17 provinces with active/upcoming festivals as of 2026-11-29", async () => {

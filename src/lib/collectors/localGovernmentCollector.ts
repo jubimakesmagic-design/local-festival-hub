@@ -1,5 +1,6 @@
 // lib/collectors/localGovernmentCollector.ts
 import { FestivalCollector, CollectedFestival, CollectParams, CollectorRunResult } from "./types";
+import { allowCollectorMockFallback, getGeminiApiKey } from "./config";
 import { normalizeCollectedFestival } from "./quality";
 import { getFestivalNow, getKoreaYearMonthDay, parseKoreaDateInput } from "@/lib/dates";
 import { resolveKoreaCoordinates } from "@/lib/korea-coords";
@@ -57,7 +58,8 @@ function buildSeasonalGovQueries(year: number, month: number): string[] {
 }
 
 export class LocalGovernmentCollector implements FestivalCollector {
-  sourceName = "지자체 소식 및 고시공고";
+  id = "local-gov-rss";
+  sourceName = "지자체 소식 및 고시공고 (RSS+Gemini)";
   sourceType = "LOCAL_GOV" as const;
 
   async collect(params: CollectParams): Promise<CollectedFestival[]> {
@@ -68,16 +70,20 @@ export class LocalGovernmentCollector implements FestivalCollector {
   async collectWithStatus(params: CollectParams): Promise<CollectorRunResult> {
     console.log(`[LocalGovernmentCollector] 데이터 수집 시작 (조건: ${JSON.stringify(params)})`);
 
-    const geminiKey = process.env.GEMINI_API_KEY?.trim();
+    const geminiKey = getGeminiApiKey();
 
-    if (!geminiKey || geminiKey === "your_gemini_api_key_here") {
-      console.warn(
-        "[LocalGovernmentCollector] GEMINI_API_KEY 미설정으로 내장 지자체 축제 데이터셋으로 폴백합니다.",
-      );
+    if (!geminiKey) {
+      if (allowCollectorMockFallback()) {
+        return {
+          items: this.getMockFallbackData(params),
+          mode: "fallback",
+          notice: "ALLOW_COLLECTOR_MOCK_FALLBACK=true 설정으로 내장 폴백 데이터 사용",
+        };
+      }
       return {
-        items: this.getMockFallbackData(params),
-        mode: "fallback",
-        notice: "GEMINI_API_KEY 미설정으로 내장 검증 데이터셋 사용",
+        items: [],
+        mode: "unconfigured",
+        notice: "GEMINI_API_KEY 미설정 (보조 수집기)",
       };
     }
 

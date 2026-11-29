@@ -330,11 +330,12 @@ export async function runAutomatedSyncAction() {
   }
 
   try {
-    const report = await syncFestivals();
+    const report = await syncFestivals({ trigger: "manual" });
 
-    const [festivals, submissions] = await Promise.all([
+    const [festivals, submissions, recentSyncRuns] = await Promise.all([
       db.festival.findMany({ orderBy: { name: "asc" } }),
       db.userSubmission.findMany({ orderBy: { createdAt: "desc" } }),
+      db.syncRun.findMany({ orderBy: { createdAt: "desc" }, take: 5 }),
     ]);
 
     revalidatePath("/");
@@ -345,6 +346,7 @@ export async function runAutomatedSyncAction() {
       report,
       festivals,
       submissions,
+      recentSyncRuns,
     };
   } catch (error) {
     console.error("[AdminAction] 자동 수집 및 자율 검증 오류:", error);

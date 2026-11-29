@@ -47,6 +47,7 @@ async function main() {
   await prisma.festivalSource.deleteMany();
   await prisma.festival.deleteMany();
   await prisma.userSubmission.deleteMany();
+  await prisma.syncRun.deleteMany();
   await prisma.$executeRawUnsafe("DELETE FROM sqlite_sequence");
 
   console.log("🌱 주요 대표 축제 및 상세 프로그램 시딩 중...");

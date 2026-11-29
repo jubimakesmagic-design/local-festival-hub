@@ -149,13 +149,12 @@ export default async function FestivalDetailPage({ params }: PageProps) {
     .map((src) => ({ ...src, safeUrl: normalizeUrl(src.url) }))
     .filter((src): src is typeof src & { safeUrl: string } => Boolean(src.safeUrl));
 
+  const OFFICIAL_TYPES = new Set(["LOCAL_GOV", "VISIT_KOREA", "PUBLIC_STANDARD", "CULTURE_PORTAL"]);
   const safeOfficialUrl = normalizeUrl(festival.officialUrl);
   const specificOfficialSource = validSources.find(
-    (s) => (s.type === "LOCAL_GOV" || s.type === "VISIT_KOREA") && isSpecificSourceUrl(s.safeUrl),
+    (s) => OFFICIAL_TYPES.has(s.type) && isSpecificSourceUrl(s.safeUrl),
   );
-  const preferredOfficialSource = validSources.find(
-    (s) => s.type === "LOCAL_GOV" || s.type === "VISIT_KOREA",
-  );
+  const preferredOfficialSource = validSources.find((s) => OFFICIAL_TYPES.has(s.type));
   const targetUrl =
     specificOfficialSource?.safeUrl ||
     safeOfficialUrl ||

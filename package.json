@@ -8,6 +8,7 @@
     "start": "next start",
     "lint": "eslint",
     "test": "tsx --test tests/*.test.ts",
+    "sync": "tsx scripts/sync-festivals.ts",
     "db:seed": "tsx prisma/seed.ts"
   },
   "dependencies": {

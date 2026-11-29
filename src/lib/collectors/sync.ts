@@ -2,10 +2,20 @@
 import { db, isDatabaseWritable } from "../db";
 import { calculateTrustScore } from "../trust-score";
 import { VisitKoreaCollector } from "./visitKoreaCollector";
+import { StandardFestivalCollector } from "./standardFestivalCollector";
+import { KcisaCultureCollector } from "./kcisaCultureCollector";
+import { SeoulOpenApiCollector } from "./seoulOpenApiCollector";
+import { GyeonggiOpenApiCollector } from "./gyeonggiOpenApiCollector";
+import { BusanFestivalCollector } from "./busanFestivalCollector";
 import { NewsCollector } from "./newsCollector";
 import { LocalGovernmentCollector } from "./localGovernmentCollector";
 import { UserSubmissionCollector } from "./userSubmissionCollector";
-import { CollectedFestival, FestivalCollector } from "./types";
+import {
+  CollectedFestival,
+  CollectorRunMode,
+  FestivalCollector,
+  FestivalSourceType,
+} from "./types";
 import {
   isLikelyStockImage,
   isSpecificSourceUrl,
@@ -16,16 +26,17 @@ import {
 } from "./quality";
 import { isValidDate, normalizeDateRange } from "@/lib/dates";
 import { isValidKoreaCoordinate, resolveKoreaCoordinates } from "@/lib/korea-coords";
-import { Festival, FestivalSource } from "@prisma/client";
+import { Festival, FestivalProgram, FestivalSource } from "@prisma/client";
 
 export type ScrapedFestival = CollectedFestival & {
-  sourceType: "LOCAL_GOV" | "NEWS" | "USER_SUBMIT" | "VISIT_KOREA";
+  sourceType: FestivalSourceType;
 };
 
 export interface CollectorStatusSummary {
+  id: string;
   sourceName: string;
-  sourceType: FestivalCollector["sourceType"];
-  mode: "live" | "fallback" | "error";
+  sourceType: FestivalSourceType;
+  mode: CollectorRunMode | "error";
   count: number;
   message?: string;
 }
@@ -36,18 +47,43 @@ export interface SyncReport {
   mergedCount: number;
   createdVerifiedCount: number;
   createdReviewCount: number;
+  durationMs: number;
   collectorStatuses: CollectorStatusSummary[];
   details: string[];
 }
 
+export interface SyncFestivalsOptions {
+  trigger?: "manual" | "cron" | "cli";
+  collectors?: FestivalCollector[];
+  persistRunLog?: boolean;
+}
+
 type ExistingFestival = Festival & {
   sources: FestivalSource[];
+  programs: FestivalProgram[];
 };
 
 const PROVINCE_PREFIX_RE =
   /^(?:서울|부산|대구|인천|광주|대전|울산|세종|경기|강원|충북|충남|전북|전남|경북|경남|제주)/;
 
 let activeSyncPromise: Promise<SyncReport> | null = null;
+
+export function createDefaultCollectors(): FestivalCollector[] {
+  return [
+    // 1순위: 전국·광역 공식 공공데이터 OpenAPI (6종)
+    new VisitKoreaCollector(),
+    new StandardFestivalCollector(),
+    new KcisaCultureCollector(),
+    new SeoulOpenApiCollector(),
+    new GyeonggiOpenApiCollector(),
+    new BusanFestivalCollector(),
+    // 2순위: 선택적 보도자료·지역 뉴스 RSS + Gemini 보조 추출 (GEMINI_API_KEY 설정 시)
+    new LocalGovernmentCollector(),
+    new NewsCollector(),
+    // 3순위: 관리자 승인 사용자 제보
+    new UserSubmissionCollector(),
+  ];
+}
 
 export function normalizeNameForMatch(value: string) {
   const cleaned = value
@@ -111,7 +147,6 @@ export function hasRegionOverlap(left: string, right: string) {
   const rightParts = normalizedRight.split(" ");
   if (leftParts[0] !== rightParts[0]) return false;
 
-  // 광역만 있는 경우와 시군구까지 있는 경우를 같은 권역으로 간주
   return leftParts.length === 1 || rightParts.length === 1;
 }
 
@@ -158,6 +193,20 @@ export function isDuplicateFestival(
   return false;
 }
 
+function isCoarseFallbackCoord(
+  region: string,
+  latitude: number | null,
+  longitude: number | null,
+): boolean {
+  if (latitude === null || longitude === null) return true;
+  const fallback = resolveKoreaCoordinates(region, null);
+  if (!fallback) return false;
+  return (
+    Math.abs(fallback.latitude - latitude) < 1e-5 &&
+    Math.abs(fallback.longitude - longitude) < 1e-5
+  );
+}
+
 function getStorageSourceUrl(festival: CollectedFestival) {
   const sourceUrl = normalizeUrl(festival.sourceUrl);
   if (sourceUrl && isSpecificSourceUrl(sourceUrl)) return sourceUrl;
@@ -188,6 +237,10 @@ function prepareScrapedFestival(item: ScrapedFestival): {
     warnings.push(`"${normalized.name}" 직접 상세 출처가 아닌 대표 URL만 확인됨`);
   }
 
+  const hasExact =
+    Boolean(normalized.hasExactCoords) &&
+    isValidKoreaCoordinate(normalized.latitude, normalized.longitude);
+
   const resolvedCoords = isValidKoreaCoordinate(normalized.latitude, normalized.longitude)
     ? { latitude: normalized.latitude!, longitude: normalized.longitude! }
     : resolveKoreaCoordinates(normalized.region, normalized.address);
@@ -197,6 +250,7 @@ function prepareScrapedFestival(item: ScrapedFestival): {
       ...normalized,
       latitude: resolvedCoords?.latitude,
       longitude: resolvedCoords?.longitude,
+      hasExactCoords: hasExact,
       startDate: dateRange.startDate,
       endDate: dateRange.endDate,
     },
@@ -224,25 +278,33 @@ function buildTrustScoreInput(
   };
 }
 
-export async function syncFestivals(): Promise<SyncReport> {
+export async function syncFestivals(options: SyncFestivalsOptions = {}): Promise<SyncReport> {
   if (!isDatabaseWritable()) {
     throw new Error("현재 읽기 전용 데이터베이스 환경이므로 동기화 결과를 저장할 수 없습니다.");
   }
 
-  // 동시 실행으로 인한 중복 레코드 생성을 방지합니다.
-  if (activeSyncPromise) {
+  // 커스텀 수집기(테스트용)가 아닌 일반 실행에서는 동시 실행 락을 공유합니다.
+  if (!options.collectors && activeSyncPromise) {
     return activeSyncPromise;
   }
 
-  activeSyncPromise = runSyncFestivalsInternal().finally(() => {
-    activeSyncPromise = null;
-  });
+  const promise = runSyncFestivalsInternal(options);
+  if (!options.collectors) {
+    activeSyncPromise = promise.finally(() => {
+      activeSyncPromise = null;
+    });
+    return activeSyncPromise;
+  }
 
-  return activeSyncPromise;
+  return promise;
 }
 
-async function runSyncFestivalsInternal(): Promise<SyncReport> {
-  console.log("[SyncEngine] 자율 수집 및 교차 검증 배치 엔진을 기동합니다.");
+async function runSyncFestivalsInternal(options: SyncFestivalsOptions): Promise<SyncReport> {
+  const startedAt = Date.now();
+  const trigger = options.trigger || "manual";
+  const persistRunLog = options.persistRunLog ?? true;
+
+  console.log(`[SyncEngine] 다중 공공 API 수집 및 교차 검증 엔진 시작 (trigger=${trigger})`);
 
   const report: SyncReport = {
     collectedCount: 0,
@@ -250,16 +312,12 @@ async function runSyncFestivalsInternal(): Promise<SyncReport> {
     mergedCount: 0,
     createdVerifiedCount: 0,
     createdReviewCount: 0,
+    durationMs: 0,
     collectorStatuses: [],
     details: [],
   };
 
-  const collectors: FestivalCollector[] = [
-    new VisitKoreaCollector(),
-    new NewsCollector(),
-    new LocalGovernmentCollector(),
-    new UserSubmissionCollector(),
-  ];
+  const collectors = options.collectors || createDefaultCollectors();
 
   const collectedBySource = await Promise.all(
     collectors.map(async (collector) => {
@@ -269,6 +327,7 @@ async function runSyncFestivalsInternal(): Promise<SyncReport> {
           : { items: await collector.collect({}), mode: "live" as const };
 
         report.collectorStatuses.push({
+          id: collector.id,
           sourceName: collector.sourceName,
           sourceType: collector.sourceType,
           mode: runResult.mode,
@@ -276,17 +335,20 @@ async function runSyncFestivalsInternal(): Promise<SyncReport> {
           message: runResult.notice,
         });
 
+        if (runResult.mode === "unconfigured") {
+          report.details.push(
+            `[키 미설정] ${collector.sourceName} — ${runResult.notice || "환경변수 미설정"}`,
+          );
+          return [];
+        }
+
         if (runResult.mode === "fallback") {
           report.details.push(
             `[폴백 모드] ${collector.sourceName} — ${runResult.notice || "내장 데이터셋 사용"} (${runResult.items.length}건)`,
           );
         } else if (runResult.notice) {
-          report.details.push(`[수집 안내] ${collector.sourceName} — ${runResult.notice}`);
+          report.details.push(`[실시간 수집] ${collector.sourceName} — ${runResult.notice}`);
         }
-
-        console.log(
-          `[SyncEngine] [${collector.sourceName}] ${runResult.mode} 수집 완료 - ${runResult.items.length}건`,
-        );
 
         return runResult.items
           .map((item) => {
@@ -311,6 +373,7 @@ async function runSyncFestivalsInternal(): Promise<SyncReport> {
         const message = error instanceof Error ? error.message : "알 수 없는 오류";
         console.error(`[SyncEngine] [${collector.sourceName}] 수집 중 에러 발생:`, error);
         report.collectorStatuses.push({
+          id: collector.id,
           sourceName: collector.sourceName,
           sourceType: collector.sourceType,
           mode: "error",
@@ -327,13 +390,18 @@ async function runSyncFestivalsInternal(): Promise<SyncReport> {
   report.collectedCount = allCollected.length;
 
   if (allCollected.length === 0) {
-    report.details.push("수집된 축제 데이터가 없어 동기화 작업을 조기 종료합니다.");
+    report.details.push("수집된 신규·갱신 축제 데이터가 없습니다. 연동 키 설정 상태를 확인해주세요.");
+    report.durationMs = Date.now() - startedAt;
+    if (persistRunLog) {
+      await saveSyncRunLog(trigger, report);
+    }
     return report;
   }
 
   const existingFestivals = await db.festival.findMany({
     include: {
       sources: true,
+      programs: true,
     },
   });
 
@@ -341,21 +409,34 @@ async function runSyncFestivalsInternal(): Promise<SyncReport> {
     const matched = existingFestivals.find((existing) => isDuplicateFestival(scraped, existing));
 
     if (matched) {
-      const updatedDescription = matched.description || scraped.description || null;
-      // 기존에 등록된 실물 이미지를 우선 보존하고, 없거나 스톡 이미지인 경우에만 수집 이미지로 보강합니다.
+      const updatedDescription =
+        matched.description && matched.description.length >= (scraped.description?.length || 0)
+          ? matched.description
+          : scraped.description || matched.description || null;
+
       const updatedImageUrl = (() => {
         if (matched.imageUrl && !isLikelyStockImage(matched.imageUrl)) return matched.imageUrl;
         if (scraped.imageUrl && !isLikelyStockImage(scraped.imageUrl)) return scraped.imageUrl;
         return null;
       })();
+
       const updatedOfficialUrl =
         normalizeUrl(matched.officialUrl) || normalizeUrl(scraped.officialUrl) || null;
       const updatedAddress = matched.address || scraped.address || null;
       const fallbackCoords = resolveKoreaCoordinates(matched.region, updatedAddress);
-      const updatedLatitude =
-        matched.latitude ?? scraped.latitude ?? fallbackCoords?.latitude ?? null;
-      const updatedLongitude =
-        matched.longitude ?? scraped.longitude ?? fallbackCoords?.longitude ?? null;
+
+      // 기존 좌표가 없거나 시군구 중심 폴백 좌표인 경우, 공공 API가 제공한 행사장 실좌표로 업그레이드합니다.
+      const shouldUpgradeToExactCoords =
+        Boolean(scraped.hasExactCoords) &&
+        isValidKoreaCoordinate(scraped.latitude, scraped.longitude) &&
+        isCoarseFallbackCoord(matched.region, matched.latitude, matched.longitude);
+
+      const updatedLatitude = shouldUpgradeToExactCoords
+        ? scraped.latitude!
+        : matched.latitude ?? scraped.latitude ?? fallbackCoords?.latitude ?? null;
+      const updatedLongitude = shouldUpgradeToExactCoords
+        ? scraped.longitude!
+        : matched.longitude ?? scraped.longitude ?? fallbackCoords?.longitude ?? null;
 
       const updatedParking = matched.hasParking || scraped.hasParking;
       const updatedShuttle = matched.hasShuttle || scraped.hasShuttle;
@@ -370,12 +451,7 @@ async function runSyncFestivalsInternal(): Promise<SyncReport> {
       const prospectiveSources = [
         ...matched.sources,
         ...(normalizedScrapedSourceUrl && !sourceExists
-          ? [
-              {
-                type: scraped.sourceType,
-                url: normalizedScrapedSourceUrl,
-              },
-            ]
+          ? [{ type: scraped.sourceType, url: normalizedScrapedSourceUrl }]
           : []),
       ];
 
@@ -405,7 +481,6 @@ async function runSyncFestivalsInternal(): Promise<SyncReport> {
       const calculatedScore = calculateTrustScore(trustScoreInput);
 
       const oldScore = matched.trustScore;
-      // 이미 승인(VERIFIED)된 축제는 관리자가 조정한 점수가 병합으로 인해 하락하지 않도록 보존합니다.
       const newScore =
         matched.status === "VERIFIED"
           ? Math.max(oldScore, calculatedScore)
@@ -415,16 +490,22 @@ async function runSyncFestivalsInternal(): Promise<SyncReport> {
       if (newScore >= 70 && matched.status === "NEEDS_REVIEW") {
         newStatus = "VERIFIED";
         report.details.push(
-          `[자동 승인 승격] "${matched.name}" (신뢰도 점수: ${oldScore}점 -> ${newScore}점, 자동 공개)`,
+          `[자동 승인 승격] "${matched.name}" (${oldScore}점 → ${newScore}점, 자동 공개)`,
         );
       } else {
+        const upgradeNote = shouldUpgradeToExactCoords ? ", 실좌표 업그레이드" : "";
         report.details.push(
-          `[데이터 병합] "${matched.name}" (신뢰도 점수: ${oldScore}점 -> ${newScore}점)`,
+          `[교차 병합] "${matched.name}" (${oldScore}점 → ${newScore}점${upgradeNote})`,
         );
       }
 
-      const createdSource = await db.$transaction(async (tx) => {
-        const addedSource =
+      const newProgramsToInsert =
+        matched.programs.length === 0 && scraped.programs && scraped.programs.length > 0
+          ? scraped.programs
+          : [];
+
+      const { addedSource, addedPrograms } = await db.$transaction(async (tx) => {
+        const createdSrc =
           normalizedScrapedSourceUrl && !sourceExists
             ? await tx.festivalSource.create({
                 data: {
@@ -435,6 +516,20 @@ async function runSyncFestivalsInternal(): Promise<SyncReport> {
                 },
               })
             : null;
+
+        const createdProgs: FestivalProgram[] = [];
+        for (const prog of newProgramsToInsert) {
+          createdProgs.push(
+            await tx.festivalProgram.create({
+              data: {
+                festivalId: matched.id,
+                name: prog.name,
+                time: prog.time || null,
+                content: prog.content || null,
+              },
+            }),
+          );
+        }
 
         await tx.festival.update({
           where: { id: matched.id },
@@ -454,11 +549,14 @@ async function runSyncFestivalsInternal(): Promise<SyncReport> {
           },
         });
 
-        return addedSource;
+        return { addedSource: createdSrc, addedPrograms: createdProgs };
       });
 
-      if (createdSource) {
-        matched.sources.push(createdSource);
+      if (addedSource) {
+        matched.sources.push(addedSource);
+      }
+      if (addedPrograms.length > 0) {
+        matched.programs.push(...addedPrograms);
       }
 
       Object.assign(matched, {
@@ -493,12 +591,12 @@ async function runSyncFestivalsInternal(): Promise<SyncReport> {
       if (status === "VERIFIED") {
         report.createdVerifiedCount++;
         report.details.push(
-          `[자율 검증 승인] 신규 축제 "${scraped.name}" 자동 등록 (점수: ${trustScore}점, 즉시 공개)`,
+          `[신규 공개] "${scraped.name}" (${scraped.region}, ${trustScore}점, ${scraped.sourceName})`,
         );
       } else {
         report.createdReviewCount++;
         report.details.push(
-          `[검수 보류 등록] 신규 축제 "${scraped.name}" 등록 (점수: ${trustScore}점, 관리자 검토 대기)`,
+          `[검토 보류] "${scraped.name}" (${scraped.region}, ${trustScore}점, ${scraped.sourceName})`,
         );
       }
 
@@ -536,16 +634,65 @@ async function runSyncFestivalsInternal(): Promise<SyncReport> {
             })
           : null;
 
-        return { fest, source };
+        const programs: FestivalProgram[] = [];
+        if (scraped.programs && scraped.programs.length > 0) {
+          for (const prog of scraped.programs) {
+            programs.push(
+              await tx.festivalProgram.create({
+                data: {
+                  festivalId: fest.id,
+                  name: prog.name,
+                  time: prog.time || null,
+                  content: prog.content || null,
+                },
+              }),
+            );
+          }
+        }
+
+        return { fest, source, programs };
       });
 
       existingFestivals.push({
         ...createdFestival.fest,
         sources: createdFestival.source ? [createdFestival.source] : [],
+        programs: createdFestival.programs,
       });
     }
   }
 
-  console.log("[SyncEngine] 동기화 작업 완료", report);
+  report.durationMs = Date.now() - startedAt;
+  if (persistRunLog) {
+    await saveSyncRunLog(trigger, report);
+  }
+
+  console.log("[SyncEngine] 동기화 작업 완료", {
+    collectedCount: report.collectedCount,
+    mergedCount: report.mergedCount,
+    createdVerifiedCount: report.createdVerifiedCount,
+    createdReviewCount: report.createdReviewCount,
+    durationMs: report.durationMs,
+  });
   return report;
+}
+
+async function saveSyncRunLog(trigger: string, report: SyncReport) {
+  try {
+    const errorCount = report.collectorStatuses.filter((s) => s.mode === "error").length;
+    await db.syncRun.create({
+      data: {
+        trigger,
+        collectedCount: report.collectedCount,
+        skippedCount: report.skippedCount,
+        mergedCount: report.mergedCount,
+        createdVerifiedCount: report.createdVerifiedCount,
+        createdReviewCount: report.createdReviewCount,
+        errorCount,
+        durationMs: report.durationMs,
+        statusesJson: JSON.stringify(report.collectorStatuses),
+      },
+    });
+  } catch (error) {
+    console.error("[SyncEngine] SyncRun 로그 기록 실패:", error);
+  }
 }

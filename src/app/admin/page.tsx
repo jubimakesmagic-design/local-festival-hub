@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import { Lock, ShieldAlert } from "lucide-react";
 import { db, isDatabaseWritable } from "@/lib/db";
 import { getAdminAuthMode, isAdminAuthenticated } from "@/lib/admin-auth";
+import { getPublicApiIntegrationStatuses } from "@/lib/collectors/config";
 import { AdminDashboardClient } from "./AdminDashboardClient";
 import { AdminLoginForm } from "./AdminLoginForm";
 
@@ -61,10 +62,12 @@ export default async function AdminPage() {
     );
   }
 
-  const [submissions, festivals] = await Promise.all([
+  const [submissions, festivals, recentSyncRuns] = await Promise.all([
     db.userSubmission.findMany({ orderBy: { createdAt: "desc" } }),
     db.festival.findMany({ orderBy: { name: "asc" } }),
+    db.syncRun.findMany({ orderBy: { createdAt: "desc" }, take: 5 }),
   ]);
+  const integrations = getPublicApiIntegrationStatuses();
 
   return (
     <div className="relative min-h-screen bg-background py-10">
@@ -98,6 +101,8 @@ export default async function AdminPage() {
         <AdminDashboardClient
           initialSubmissions={submissions}
           initialFestivals={festivals}
+          initialSyncRuns={recentSyncRuns}
+          integrations={integrations}
           isWritable={writable}
           authMode={authMode}
         />

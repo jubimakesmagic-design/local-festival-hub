@@ -1,12 +1,27 @@
-// lib/collectors/visitKoreaCollector.ts
-import { FestivalCollector, CollectedFestival, CollectParams, CollectorRunResult } from "./types";
+// src/lib/collectors/visitKoreaCollector.ts
+import {
+  FestivalCollector,
+  CollectedFestival,
+  CollectedProgram,
+  CollectParams,
+  CollectorRunResult,
+} from "./types";
+import { allowCollectorMockFallback, getVisitKoreaApiKey } from "./config";
+import {
+  encodeDataGoKrKey,
+  extractDataGoKrError,
+  fetchWithRetry,
+  inferFestivalCategory,
+  mapWithConcurrency,
+} from "./http";
 import { normalizeCollectedFestival, normalizeRegion, stripHtml } from "./quality";
 import { getFestivalNow, getKoreaYearMonthDay, parseTourApiDate } from "@/lib/dates";
 import { isValidKoreaCoordinate, resolveKoreaCoordinates } from "@/lib/korea-coords";
 
-interface TourApiItem {
+export interface TourApiItem {
   title?: string;
   addr1?: string;
+  addr2?: string;
   firstimage?: string;
   firstimage2?: string;
   contentid?: string;
@@ -19,9 +34,22 @@ interface TourApiItem {
   overview?: string;
   parking?: string;
   agelimit?: string;
+  eventplace?: string;
+  playtime?: string;
+  usetimefestival?: string;
+  program?: string;
+  subevent?: string;
   mapx?: string;
   mapy?: string;
 }
+
+export interface TourApiInfoItem {
+  infoname?: string;
+  infotext?: string;
+}
+
+const MAX_PAGES = 10;
+const PAGE_SIZE = 100;
 
 const NEGATIVE_ONLY_RE =
   /^(?:없음|불가|불가능|미제공|미운영|해당\s*없음|주차\s*불가|주차장\s*없음|no|none|-+)$/i;
@@ -61,27 +89,95 @@ export function detectParkingAvailability(
   );
 }
 
-async function mapWithConcurrency<T, R>(
-  items: T[],
-  concurrency: number,
-  worker: (item: T) => Promise<R>,
-): Promise<R[]> {
-  const results: R[] = new Array(items.length);
-  let index = 0;
+export function buildVisitKoreaPrograms(
+  intro: { playtime?: string; program?: string; subevent?: string; usetimefestival?: string },
+  infoItems: TourApiInfoItem[],
+): CollectedProgram[] {
+  const programs: CollectedProgram[] = [];
+  const seenNames = new Set<string>();
 
-  async function runNext() {
-    while (index < items.length) {
-      const current = index++;
-      results[current] = await worker(items[current]);
+  const pushUnique = (name: string, time?: string, content?: string) => {
+    const cleanName = stripHtml(name)?.slice(0, 80);
+    if (!cleanName || seenNames.has(cleanName)) return;
+    seenNames.add(cleanName);
+    programs.push({
+      name: cleanName,
+      time: stripHtml(time)?.slice(0, 80),
+      content: stripHtml(content)?.slice(0, 400),
+    });
+  };
+
+  for (const info of infoItems) {
+    const label = stripHtml(info.infoname);
+    const body = stripHtml(info.infotext);
+    if (!label || !body) continue;
+    if (/행사소개|행사내용|주요\s*프로그램|부대행사|공연|체험/i.test(label)) {
+      pushUnique(label, intro.playtime, body);
     }
   }
 
-  const workers = Array.from({ length: Math.min(concurrency, items.length) }, () => runNext());
-  await Promise.all(workers);
-  return results;
+  if (intro.program) {
+    pushUnique("주요 프로그램", intro.playtime, intro.program);
+  }
+  if (intro.subevent) {
+    pushUnique("부대 행사", intro.playtime, intro.subevent);
+  }
+  if (programs.length === 0 && (intro.playtime || intro.usetimefestival)) {
+    pushUnique(
+      "행사 운영 안내",
+      intro.playtime,
+      intro.usetimefestival ? `이용 요금: ${intro.usetimefestival}` : "현장 운영 일정",
+    );
+  }
+
+  return programs.slice(0, 6);
+}
+
+export function parseVisitKoreaPageResponse(rawText: string): {
+  items: TourApiItem[];
+  totalCount: number;
+} {
+  const gatewayError = extractDataGoKrError(rawText);
+  if (gatewayError) {
+    throw new Error(gatewayError);
+  }
+
+  let data: {
+    response?: {
+      header?: { resultCode?: string; resultMsg?: string };
+      body?: { totalCount?: number | string; items?: { item?: TourApiItem | TourApiItem[] } | string };
+    };
+  };
+
+  try {
+    data = JSON.parse(rawText);
+  } catch {
+    throw new Error("TourAPI가 유효한 JSON 포맷을 반환하지 않았습니다.");
+  }
+
+  const resultCode = data?.response?.header?.resultCode;
+  if (resultCode && resultCode !== "0000") {
+    throw new Error(
+      `TourAPI 응답 오류 (${resultCode}): ${data?.response?.header?.resultMsg || "알 수 없는 오류"}`,
+    );
+  }
+
+  const body = data?.response?.body;
+  const totalCount = Number(body?.totalCount ?? 0) || 0;
+  const rawItems = typeof body?.items === "object" ? body?.items?.item : undefined;
+
+  if (!rawItems) {
+    return { items: [], totalCount };
+  }
+
+  return {
+    items: Array.isArray(rawItems) ? rawItems : [rawItems],
+    totalCount,
+  };
 }
 
 export class VisitKoreaCollector implements FestivalCollector {
+  id = "visit-korea";
   sourceName = "대한민국 구석구석 (한국관광공사)";
   sourceType = "VISIT_KOREA" as const;
 
@@ -93,71 +189,70 @@ export class VisitKoreaCollector implements FestivalCollector {
   async collectWithStatus(params: CollectParams): Promise<CollectorRunResult> {
     console.log(`[VisitKoreaCollector] 데이터 수집 시작 (조건: ${JSON.stringify(params)})`);
 
-    const apiKey = process.env.VISIT_KOREA_API_KEY?.trim();
+    const apiKey = getVisitKoreaApiKey();
 
-    if (!apiKey || apiKey === "your_visit_korea_api_key_here") {
-      console.warn(
-        "[VisitKoreaCollector] VISIT_KOREA_API_KEY 미설정으로 내장 공식 축제 데이터셋으로 폴백합니다.",
-      );
+    if (!apiKey) {
+      if (allowCollectorMockFallback()) {
+        return {
+          items: this.getMockFallbackData(params),
+          mode: "fallback",
+          notice: "ALLOW_COLLECTOR_MOCK_FALLBACK=true 설정으로 내장 폴백 데이터 사용",
+        };
+      }
       return {
-        items: this.getMockFallbackData(params),
-        mode: "fallback",
-        notice: "VISIT_KOREA_API_KEY 미설정으로 내장 검증 데이터셋 사용",
+        items: [],
+        mode: "unconfigured",
+        notice: "DATA_GO_KR_API_KEY(또는 VISIT_KOREA_API_KEY) 미설정",
       };
     }
 
     const { compact: eventStartDate } = getKoreaYearMonthDay(getFestivalNow());
-
-    // 한국관광공사 국문 관광정보 서비스 2.0 (KorService2)
+    const serviceKey = encodeDataGoKrKey(apiKey);
     const baseUrl = "https://apis.data.go.kr/B551011/KorService2/searchFestival2";
-    const serviceKey = apiKey.includes("%") ? apiKey : encodeURIComponent(apiKey);
 
-    const queryParams = [
-      `serviceKey=${serviceKey}`,
-      `numOfRows=50`,
-      `pageNo=1`,
-      `MobileOS=ETC`,
-      `MobileApp=local-festival-hub`,
-      `_type=json`,
-      `eventStartDate=${eventStartDate}`,
-      `arrange=C`,
-    ].join("&");
+    const fetchPage = async (pageNo: number) => {
+      const queryParams = [
+        `serviceKey=${serviceKey}`,
+        `numOfRows=${PAGE_SIZE}`,
+        `pageNo=${pageNo}`,
+        `MobileOS=ETC`,
+        `MobileApp=local-festival-hub`,
+        `_type=json`,
+        `eventStartDate=${eventStartDate}`,
+        `arrange=C`,
+      ].join("&");
 
-    const fullUrl = `${baseUrl}?${queryParams}`;
-    const response = await fetch(fullUrl, {
-      method: "GET",
-      headers: { Accept: "application/json" },
-      signal: AbortSignal.timeout(7000),
-    });
+      const response = await fetchWithRetry(
+        `${baseUrl}?${queryParams}`,
+        { method: "GET", headers: { Accept: "application/json" } },
+        { timeoutMs: 8000, retries: 2 },
+      );
 
-    if (!response.ok) {
-      throw new Error(`TourAPI HTTP 오류: ${response.status} ${response.statusText}`);
-    }
+      const text = await response.text();
+      const gatewayErr = extractDataGoKrError(text);
+      if (gatewayErr) {
+        throw new Error(gatewayErr);
+      }
+      if (!response.ok) {
+        throw new Error(`TourAPI HTTP 오류: ${response.status} ${response.statusText}`);
+      }
 
-    const text = await response.text();
-    let data: Record<string, unknown>;
-    try {
-      data = JSON.parse(text) as Record<string, unknown>;
-    } catch {
-      throw new Error("TourAPI가 유효한 JSON 포맷을 반환하지 않았습니다.");
-    }
-
-    const responseData = data as {
-      response?: {
-        header?: { resultCode?: string; resultMsg?: string };
-        body?: { items?: { item?: unknown } };
-      };
+      return parseVisitKoreaPageResponse(text);
     };
 
-    const resultCode = responseData?.response?.header?.resultCode;
-    if (resultCode && resultCode !== "0000") {
-      throw new Error(
-        `TourAPI 응답 오류 (${resultCode}): ${responseData?.response?.header?.resultMsg || "알 수 없는 오류"}`,
-      );
+    const firstPage = await fetchPage(1);
+    const allRawItems: TourApiItem[] = [...firstPage.items];
+    const totalPages = Math.min(MAX_PAGES, Math.ceil(firstPage.totalCount / PAGE_SIZE));
+
+    if (totalPages > 1) {
+      const pageNumbers = Array.from({ length: totalPages - 1 }, (_, idx) => idx + 2);
+      const restPages = await mapWithConcurrency(pageNumbers, 3, (pageNo) => fetchPage(pageNo));
+      for (const page of restPages) {
+        allRawItems.push(...page.items);
+      }
     }
 
-    const items = responseData?.response?.body?.items?.item;
-    if (!items) {
+    if (allRawItems.length === 0) {
       return {
         items: [],
         mode: "live",
@@ -165,18 +260,15 @@ export class VisitKoreaCollector implements FestivalCollector {
       };
     }
 
-    const rawList = Array.isArray(items) ? items : [items];
-
     const festivals = await mapWithConcurrency(
-      rawList,
-      5,
-      async (rawItem: unknown): Promise<CollectedFestival | null> => {
-        const item = rawItem as TourApiItem;
-        const title = item.title || "이름 없는 축제";
-        const addr = item.addr1 || "";
+      allRawItems,
+      6,
+      async (item): Promise<CollectedFestival | null> => {
+        const title = stripHtml(item.title) || "이름 없는 축제";
+        const addr = [stripHtml(item.addr1), stripHtml(item.addr2)].filter(Boolean).join(" ");
         const contentId = item.contentid || "";
         const contentTypeId = item.contenttypeid || "15";
-        const tel = item.tel || "";
+        const tel = stripHtml(item.tel) || "";
 
         const startDate = parseTourApiDate(item.eventstartdate, false);
         const endDate = parseTourApiDate(item.eventenddate || item.eventstartdate, true);
@@ -186,15 +278,20 @@ export class VisitKoreaCollector implements FestivalCollector {
 
         const detail = contentId
           ? await this.fetchDetails(contentId, contentTypeId, serviceKey)
-          : {};
+          : { programs: [] as CollectedProgram[] };
+
         const rawImage = item.firstimage || item.firstimage2;
-        const image = rawImage?.replace(/^http:\/\/tong\.visitkorea\.or\.kr\//i, "https://tong.visitkorea.or.kr/");
-        const category = this.determineCategory(title);
-        const region = normalizeRegion(addr);
+        const image = rawImage?.replace(
+          /^http:\/\/tong\.visitkorea\.or\.kr\//i,
+          "https://tong.visitkorea.or.kr/",
+        );
+        const region = normalizeRegion(addr || detail.eventplace);
+        const category = inferFestivalCategory(title, undefined, detail.overview);
 
         const rawLat = item.mapy ? Number(item.mapy) : NaN;
         const rawLng = item.mapx ? Number(item.mapx) : NaN;
-        const coords = isValidKoreaCoordinate(rawLat, rawLng)
+        const hasExactCoords = isValidKoreaCoordinate(rawLat, rawLng);
+        const coords = hasExactCoords
           ? { latitude: rawLat, longitude: rawLng }
           : resolveKoreaCoordinates(region, addr);
 
@@ -202,15 +299,23 @@ export class VisitKoreaCollector implements FestivalCollector {
           /맥주|치맥|주류|와인|디제이|\bdj\b|워터밤|성인/i.test(title) ||
           /19세|성인/.test(detail.agelimit || "");
 
+        const combinedOverview = [
+          detail.overview,
+          detail.usetimefestival ? `이용 요금: ${detail.usetimefestival}` : undefined,
+        ]
+          .filter(Boolean)
+          .join(" ");
+
         return normalizeCollectedFestival({
           name: title,
           description:
-            detail.overview ||
-            `${title}는 ${region}에서 열리는 지역 행사입니다. ${addr ? `행사 장소는 '${addr}'이며 ` : ""}${tel ? `문의처는 ${tel}입니다. ` : ""}방문 전 공식 안내와 운영 일정을 확인해 주세요.`,
+            combinedOverview ||
+            `${title}는 ${region}에서 열리는 공식 지역 행사입니다. ${addr ? `행사 장소는 '${addr}'이며 ` : ""}${tel ? `문의처는 ${tel}입니다. ` : ""}방문 전 공식 안내와 운영 일정을 확인해 주세요.`,
           region,
-          address: addr || undefined,
+          address: addr || detail.eventplace || undefined,
           latitude: coords?.latitude,
           longitude: coords?.longitude,
+          hasExactCoords,
           startDate,
           endDate,
           category,
@@ -230,145 +335,81 @@ export class VisitKoreaCollector implements FestivalCollector {
           isChildFriendly: !isAdultOnly,
           sourceName: this.sourceName,
           sourceUrl: detail.homepage || "https://korean.visitkorea.or.kr/main/fes_main.do",
+          programs: detail.programs,
         });
       },
     );
 
+    const filtered = festivals
+      .filter((item): item is CollectedFestival => !!item)
+      .filter((item) => {
+        if (params.region && !item.region.startsWith(params.region)) return false;
+        if (params.category && item.category !== params.category) return false;
+        return true;
+      });
+
     return {
-      items: festivals
-        .filter((item): item is CollectedFestival => !!item)
-        .filter((item) => {
-          if (params.region && !item.region.startsWith(params.region)) return false;
-          if (params.category && item.category !== params.category) return false;
-          return true;
-        }),
+      items: filtered,
       mode: "live",
+      notice: `총 ${firstPage.totalCount}건 중 ${allRawItems.length}건 조회(${totalPages}페이지)`,
     };
   }
 
   private async fetchDetails(contentId: string, contentTypeId: string, serviceKey: string) {
-    const commonUrl = [
-      "https://apis.data.go.kr/B551011/KorService2/detailCommon2",
-      `?serviceKey=${serviceKey}`,
-      "&MobileOS=ETC",
-      "&MobileApp=local-festival-hub",
-      "&_type=json",
-      `&contentId=${encodeURIComponent(contentId)}`,
-    ].join("");
+    const commonParams = `?serviceKey=${serviceKey}&MobileOS=ETC&MobileApp=local-festival-hub&_type=json&contentId=${encodeURIComponent(contentId)}`;
+    const typedParams = `${commonParams}&contentTypeId=${encodeURIComponent(contentTypeId)}`;
 
-    const introUrl = [
-      "https://apis.data.go.kr/B551011/KorService2/detailIntro2",
-      `?serviceKey=${serviceKey}`,
-      "&MobileOS=ETC",
-      "&MobileApp=local-festival-hub",
-      "&_type=json",
-      `&contentId=${encodeURIComponent(contentId)}`,
-      `&contentTypeId=${encodeURIComponent(contentTypeId)}`,
-    ].join("");
+    const commonUrl = `https://apis.data.go.kr/B551011/KorService2/detailCommon2${commonParams}`;
+    const introUrl = `https://apis.data.go.kr/B551011/KorService2/detailIntro2${typedParams}`;
+    const infoUrl = `https://apis.data.go.kr/B551011/KorService2/detailInfo2${typedParams}`;
 
     try {
-      const [commonResponse, introResponse] = await Promise.all([
+      const [commonResponse, introResponse, infoResponse] = await Promise.all([
         fetch(commonUrl, { signal: AbortSignal.timeout(4500) }),
         fetch(introUrl, { signal: AbortSignal.timeout(4500) }),
+        fetch(infoUrl, { signal: AbortSignal.timeout(4500) }),
       ]);
 
       const common = commonResponse.ok ? await commonResponse.json() : null;
       const intro = introResponse.ok ? await introResponse.json() : null;
+      const info = infoResponse.ok ? await infoResponse.json() : null;
+
       const commonItem = this.firstApiItem(common) as TourApiItem | undefined;
       const introItem = this.firstApiItem(intro) as TourApiItem | undefined;
+      const infoItems = this.listApiItems(info) as TourApiInfoItem[];
+
+      const playtime = stripHtml(introItem?.playtime);
+      const usetimefestival = stripHtml(introItem?.usetimefestival);
+      const program = stripHtml(introItem?.program);
+      const subevent = stripHtml(introItem?.subevent);
 
       return {
         homepage: stripHtml(commonItem?.homepage),
         overview: stripHtml(commonItem?.overview),
         parking: stripHtml(introItem?.parking),
         agelimit: stripHtml(introItem?.agelimit),
+        eventplace: stripHtml(introItem?.eventplace),
+        usetimefestival,
+        programs: buildVisitKoreaPrograms(
+          { playtime, program, subevent, usetimefestival },
+          infoItems,
+        ),
       };
     } catch {
-      return {};
+      return { programs: [] as CollectedProgram[] };
     }
   }
 
   private firstApiItem(data: unknown): unknown {
-    const responseData = data as { response?: { body?: { items?: { item?: unknown } } } };
-    const item = responseData?.response?.body?.items?.item;
-    return Array.isArray(item) ? item[0] : item;
+    const items = this.listApiItems(data);
+    return items[0];
   }
 
-  private determineCategory(
-    title: string,
-  ): "FOOD" | "CULTURE" | "ART" | "MUSIC" | "NATURE" | "OTHER" {
-    const t = title.toLowerCase();
-
-    if (
-      t.includes("음악") ||
-      t.includes("록") ||
-      t.includes("재즈") ||
-      t.includes("버스킹") ||
-      t.includes("dj") ||
-      t.includes("밴드") ||
-      t.includes("국악")
-    ) {
-      return "MUSIC";
-    }
-    if (
-      t.includes("꽃") ||
-      t.includes("나비") ||
-      t.includes("철쭉") ||
-      t.includes("수국") ||
-      t.includes("갈대") ||
-      t.includes("억새") ||
-      t.includes("자연") ||
-      t.includes("눈꽃") ||
-      t.includes("눈축제") ||
-      t.includes("얼음") ||
-      t.includes("빙어")
-    ) {
-      return "NATURE";
-    }
-    if (
-      t.includes("도자기") ||
-      t.includes("공예") ||
-      t.includes("미술") ||
-      t.includes("아트") ||
-      t.includes("별빛") ||
-      t.includes("빛축제") ||
-      t.includes("트리")
-    ) {
-      return "ART";
-    }
-    if (
-      t.includes("푸드") ||
-      t.includes("음식") ||
-      t.includes("홍어") ||
-      t.includes("한우") ||
-      t.includes("인삼") ||
-      t.includes("송어") ||
-      t.includes("산천어") ||
-      t.includes("새조개") ||
-      t.includes("산나물") ||
-      t.includes("대게") ||
-      t.includes("곶감") ||
-      t.includes("장단콩") ||
-      t.includes("빵") ||
-      t.includes("김치") ||
-      t.includes("야시장")
-    ) {
-      return "FOOD";
-    }
-    if (
-      t.includes("문화") ||
-      t.includes("역사") ||
-      t.includes("단오") ||
-      t.includes("해맞이") ||
-      t.includes("일출") ||
-      t.includes("민속") ||
-      t.includes("유등") ||
-      t.includes("빛초롱")
-    ) {
-      return "CULTURE";
-    }
-
-    return "OTHER";
+  private listApiItems(data: unknown): unknown[] {
+    const responseData = data as { response?: { body?: { items?: { item?: unknown } } } };
+    const item = responseData?.response?.body?.items?.item;
+    if (!item) return [];
+    return Array.isArray(item) ? item : [item];
   }
 
   private getMockFallbackData(params: CollectParams): CollectedFestival[] {
@@ -450,6 +491,7 @@ export class VisitKoreaCollector implements FestivalCollector {
           ...item,
           latitude: coords?.latitude,
           longitude: coords?.longitude,
+          hasExactCoords: false,
         });
       })
       .filter((item) => {

@@ -25,7 +25,7 @@ async function handleCronSync(request: Request) {
 
   const startedAt = Date.now();
   try {
-    const report = await syncFestivals();
+    const report = await syncFestivals({ trigger: "cron" });
     revalidatePath("/");
     revalidatePath("/admin");
 

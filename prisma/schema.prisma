@@ -80,3 +80,19 @@ model UserSubmission {
 
   @@index([status, createdAt])
 }
+
+model SyncRun {
+  id                   Int      @id @default(autoincrement())
+  trigger              String   // manual, cron, cli
+  collectedCount       Int      @default(0)
+  skippedCount         Int      @default(0)
+  mergedCount          Int      @default(0)
+  createdVerifiedCount Int      @default(0)
+  createdReviewCount   Int      @default(0)
+  errorCount           Int      @default(0)
+  durationMs           Int      @default(0)
+  statusesJson         String   // CollectorStatusSummary[] JSON
+  createdAt            DateTime @default(now())
+
+  @@index([createdAt])
+}

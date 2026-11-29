@@ -2,7 +2,7 @@
 
 export interface TrustScoreParams {
   hasOfficialUrl: boolean;
-  sourceTypes: string[]; // LOCAL_GOV, NEWS, USER_SUBMIT, VISIT_KOREA
+  sourceTypes: string[]; // VISIT_KOREA, PUBLIC_STANDARD, CULTURE_PORTAL, LOCAL_GOV, NEWS, USER_SUBMIT
   hasDate: boolean;
   hasAddress: boolean;
   hasParkingOrShuttle: boolean;
@@ -12,6 +12,13 @@ export interface TrustScoreParams {
   hasRealImage?: boolean;
 }
 
+const OFFICIAL_PUBLIC_SOURCE_TYPES = new Set([
+  "LOCAL_GOV",
+  "VISIT_KOREA",
+  "PUBLIC_STANDARD",
+  "CULTURE_PORTAL",
+]);
+
 /**
  * 축제 정보의 신뢰도 점수를 계산합니다. (0 ~ 100점)
  *
@@ -19,7 +26,7 @@ export interface TrustScoreParams {
  * - 기본 50점 시작
  * - 가산:
  *   - 공식 URL 있음: +20
- *   - 지자체/관광공사 출처 포함(LOCAL_GOV | VISIT_KOREA): +15
+ *   - 공식 공공데이터·지자체 출처 포함(LOCAL_GOV | VISIT_KOREA | PUBLIC_STANDARD | CULTURE_PORTAL): +15
  *   - 뉴스 출처 포함(NEWS): +10
  *   - 검증 가능한 출처 2건 이상(sourceCount >= 2): +8
  *   - 날짜 명확: +10
@@ -45,7 +52,7 @@ export function calculateTrustScore(params: TrustScoreParams): number {
     score += 20;
   }
 
-  if (uniqueSourceTypes.includes("LOCAL_GOV") || uniqueSourceTypes.includes("VISIT_KOREA")) {
+  if (uniqueSourceTypes.some((type) => OFFICIAL_PUBLIC_SOURCE_TYPES.has(type))) {
     score += 15;
   }
 

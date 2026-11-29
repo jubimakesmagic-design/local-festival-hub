@@ -8,6 +8,7 @@ import { resolveKoreaCoordinates } from "@/lib/korea-coords";
 const VALID_CATEGORIES = new Set(["FOOD", "CULTURE", "ART", "MUSIC", "NATURE", "OTHER"]);
 
 export class UserSubmissionCollector implements FestivalCollector {
+  id = "user-submissions";
   sourceName = "사용자 제보 출처";
   sourceType = "USER_SUBMIT" as const;
 

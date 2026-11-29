@@ -1,4 +1,20 @@
-// lib/collectors/types.ts
+// src/lib/collectors/types.ts
+
+export type FestivalCategory = "FOOD" | "CULTURE" | "ART" | "MUSIC" | "NATURE" | "OTHER";
+
+export type FestivalSourceType =
+  | "VISIT_KOREA"
+  | "PUBLIC_STANDARD"
+  | "CULTURE_PORTAL"
+  | "LOCAL_GOV"
+  | "NEWS"
+  | "USER_SUBMIT";
+
+export interface CollectedProgram {
+  name: string;
+  time?: string;
+  content?: string;
+}
 
 export interface CollectedFestival {
   name: string;
@@ -7,9 +23,11 @@ export interface CollectedFestival {
   address?: string;
   latitude?: number;
   longitude?: number;
+  /** 공공 API에서 직접 제공한 행사장 실좌표 여부 (true면 시군구 중심 폴백 좌표를 업그레이드 가능) */
+  hasExactCoords?: boolean;
   startDate: Date;
   endDate: Date;
-  category: "FOOD" | "CULTURE" | "ART" | "MUSIC" | "NATURE" | "OTHER";
+  category: FestivalCategory;
   officialUrl?: string;
   imageUrl?: string;
   hasParking: boolean;
@@ -18,6 +36,7 @@ export interface CollectedFestival {
   isChildFriendly: boolean;
   sourceName: string;
   sourceUrl: string;
+  programs?: CollectedProgram[];
 }
 
 export interface CollectParams {
@@ -25,15 +44,18 @@ export interface CollectParams {
   category?: string;
 }
 
+export type CollectorRunMode = "live" | "fallback" | "unconfigured";
+
 export interface CollectorRunResult {
   items: CollectedFestival[];
-  mode: "live" | "fallback";
+  mode: CollectorRunMode;
   notice?: string;
 }
 
 export interface FestivalCollector {
+  id: string;
   sourceName: string;
-  sourceType: "LOCAL_GOV" | "NEWS" | "USER_SUBMIT" | "VISIT_KOREA";
+  sourceType: FestivalSourceType;
   collect(params: CollectParams): Promise<CollectedFestival[]>;
   collectWithStatus?(params: CollectParams): Promise<CollectorRunResult>;
 }

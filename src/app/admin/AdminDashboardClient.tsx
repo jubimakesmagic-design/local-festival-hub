@@ -25,8 +25,9 @@ import {
 } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Input } from "@/components/ui/Input";
-import { UserSubmission, Festival } from "@prisma/client";
+import { UserSubmission, Festival, SyncRun } from "@prisma/client";
 import type { SyncReport } from "@/lib/collectors/sync";
+import type { PublicApiIntegrationStatus } from "@/lib/collectors/config";
 import type { AdminAuthMode } from "@/lib/admin-auth";
 import { normalizeUrl } from "@/lib/collectors/quality";
 import {
@@ -42,6 +43,8 @@ import {
 export interface AdminDashboardClientProps {
   initialSubmissions: UserSubmission[];
   initialFestivals: Festival[];
+  initialSyncRuns: SyncRun[];
+  integrations: PublicApiIntegrationStatus[];
   isWritable: boolean;
   authMode: AdminAuthMode;
 }
@@ -49,6 +52,8 @@ export interface AdminDashboardClientProps {
 export function AdminDashboardClient({
   initialSubmissions,
   initialFestivals,
+  initialSyncRuns,
+  integrations,
   isWritable,
   authMode,
 }: AdminDashboardClientProps) {
@@ -56,6 +61,7 @@ export function AdminDashboardClient({
   const [activeTab, setActiveTab] = useState<"submissions" | "festivals">("submissions");
   const [submissions, setSubmissions] = useState(initialSubmissions);
   const [festivals, setFestivals] = useState(initialFestivals);
+  const [syncRuns, setSyncRuns] = useState(initialSyncRuns);
 
   const [statusFilter, setStatusFilter] = useState<"ALL" | FestivalPublishStatus>("ALL");
   const [festivalQuery, setFestivalQuery] = useState("");
@@ -245,13 +251,24 @@ export function AdminDashboardClient({
         setSyncReport(res.report);
         if (res.festivals) setFestivals(res.festivals as Festival[]);
         if (res.submissions) setSubmissions(res.submissions as UserSubmission[]);
+        if (res.recentSyncRuns) setSyncRuns(res.recentSyncRuns as SyncRun[]);
         const hasError = res.report.collectorStatuses?.some((s) => s.mode === "error");
-        showToast(
-          hasError ? "error" : "success",
-          hasError
-            ? "일부 수집기 호출에 실패했습니다. 아래 수집기 상태와 처리 로그를 확인해주세요."
-            : "자동 수집 및 자율 검증이 완료되어 목록에 반영되었습니다.",
+        const hasLiveOrFallback = res.report.collectorStatuses?.some(
+          (s) => (s.mode === "live" || s.mode === "fallback") && s.id !== "user-submissions",
         );
+        if (hasError) {
+          showToast(
+            "error",
+            "일부 공공 API 수집기 호출에 실패했습니다. 아래 수집기 상태와 처리 로그를 확인해주세요.",
+          );
+        } else if (!hasLiveOrFallback) {
+          showToast(
+            "error",
+            "외부 공공 API 키가 설정되지 않아 실시간 수집을 건너뛰었습니다. 아래 연동 현황을 확인해주세요.",
+          );
+        } else {
+          showToast("success", "공공데이터 실시간 수집 및 교차 병합이 완료되었습니다.");
+        }
       } else {
         showToast("error", res.error || "자동 수집 중 오류가 발생했습니다.");
       }
@@ -334,10 +351,10 @@ export function AdminDashboardClient({
               <span>수집 상태</span>
             </div>
             <h2 className="flex items-center gap-1.5 text-base font-semibold tracking-normal text-foreground">
-              <span>수집 및 출처 검토</span>
+              <span>공공데이터 실시간 수집 및 교차 검증</span>
             </h2>
             <p className="max-w-2xl text-sm leading-6 text-muted-foreground">
-              한국관광공사 TourAPI(<code className="rounded bg-secondary px-1 py-0.5 text-xs">KorService2</code>), 지자체 보도자료, 지역 뉴스에서 축제 정보를 수집하고 지역·기간·출처 기준으로 자동 병합합니다.
+              한국관광공사 TourAPI(<code className="rounded bg-secondary px-1 py-0.5 text-xs">KorService2</code>), 행정안전부 전국문화축제표준데이터, 한국문화정보원 문화포털, 서울·경기·부산 공식 OpenAPI에서 실시간 수집해 지역·기간·실좌표 기준으로 자동 병합합니다.
             </p>
           </div>
           <div className="w-full shrink-0 md:w-auto">
@@ -353,12 +370,89 @@ export function AdminDashboardClient({
           </div>
         </div>
 
+        <div className="space-y-2.5 border-t border-border pt-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-semibold text-foreground">
+              공식 공공 OpenAPI 연동 현황 (
+              {integrations.filter((i) => !i.optionalSupplementary && i.configured).length} /{" "}
+              {integrations.filter((i) => !i.optionalSupplementary).length} 연동됨)
+            </span>
+            <span className="text-muted-foreground">
+              <code className="rounded bg-secondary px-1 py-0.5">DATA_GO_KR_API_KEY</code> 1개로 공공데이터포털 4종 동시 활성화
+            </span>
+          </div>
+          <div className="grid grid-cols-1 gap-2 md:grid-cols-2 xl:grid-cols-3">
+            {integrations.map((api) => (
+              <div
+                key={api.id}
+                className="flex items-start justify-between gap-3 rounded-lg border border-border bg-background/70 p-3 text-xs"
+              >
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Badge variant={api.configured ? "success" : "secondary"}>
+                      {api.configured ? "연동됨" : "키 미설정"}
+                    </Badge>
+                    <span className="font-semibold text-foreground">{api.name}</span>
+                  </div>
+                  <p className="leading-5 text-muted-foreground">{api.coverage}</p>
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
+                    <span>환경변수:</span>
+                    {api.envVars.map((envVar) => (
+                      <code key={envVar} className="rounded bg-secondary px-1 py-0.5 text-foreground">
+                        {envVar}
+                      </code>
+                    ))}
+                  </div>
+                </div>
+                <a
+                  href={api.portalUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  aria-label={`${api.name} 신청 페이지 열기`}
+                  title="공식 API 신청/문서 열기"
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border bg-card text-muted-foreground transition-colors hover:border-primary hover:text-primary"
+                >
+                  <ExternalLink size={13} />
+                </a>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {syncRuns.length > 0 && (
+          <div className="space-y-2 border-t border-border pt-4 text-xs">
+            <span className="block font-semibold text-foreground">최근 동기화 이력</span>
+            <div className="space-y-1.5">
+              {syncRuns.map((run) => (
+                <div
+                  key={run.id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-background/60 px-3 py-2 text-muted-foreground"
+                >
+                  <div className="flex items-center gap-2">
+                    <Badge variant={run.errorCount > 0 ? "destructive" : run.collectedCount > 0 ? "success" : "secondary"}>
+                      {run.trigger.toUpperCase()}
+                    </Badge>
+                    <span>
+                      {new Date(run.createdAt).toLocaleString("ko-KR", { timeZone: "Asia/Seoul" })}
+                    </span>
+                  </div>
+                  <span>
+                    수집 {run.collectedCount} · 병합 {run.mergedCount} · 신규{" "}
+                    {run.createdVerifiedCount + run.createdReviewCount}
+                    {run.errorCount > 0 ? ` · 실패 ${run.errorCount}` : ""} ({run.durationMs}ms)
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         {syncReport && (
           <div className="mt-4 space-y-4 rounded-lg border border-accent/30 bg-background p-5">
             <div className="flex items-center justify-between">
               <h3 className="flex items-center gap-1.5 text-sm font-semibold text-accent">
                 <Check size={14} />
-                <span>동기화 결과 (즉시 반영 완료)</span>
+                <span>동기화 결과 ({syncReport.durationMs}ms)</span>
               </h3>
             </div>
 
@@ -366,7 +460,7 @@ export function AdminDashboardClient({
               <div className="flex flex-wrap gap-2">
                 {syncReport.collectorStatuses.map((status) => (
                   <div
-                    key={status.sourceType}
+                    key={status.id}
                     className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1.5 text-xs"
                   >
                     <Badge
@@ -375,10 +469,18 @@ export function AdminDashboardClient({
                           ? "success"
                           : status.mode === "fallback"
                             ? "warning"
-                            : "destructive"
+                            : status.mode === "unconfigured"
+                              ? "secondary"
+                              : "destructive"
                       }
                     >
-                      {status.mode === "live" ? "실시간" : status.mode === "fallback" ? "폴백" : "실패"}
+                      {status.mode === "live"
+                        ? "실시간"
+                        : status.mode === "fallback"
+                          ? "폴백"
+                          : status.mode === "unconfigured"
+                            ? "키 미설정"
+                            : "실패"}
                     </Badge>
                     <span className="font-semibold text-foreground">{status.sourceName}</span>
                     <span className="text-muted-foreground">{status.count}건</span>
