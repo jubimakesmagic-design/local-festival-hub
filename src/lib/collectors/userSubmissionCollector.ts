@@ -1,26 +1,32 @@
 // lib/collectors/userSubmissionCollector.ts
-import { FestivalCollector, CollectedFestival, CollectParams } from "./types";
+import { FestivalCollector, CollectedFestival, CollectParams, CollectorRunResult } from "./types";
 import { db } from "../db";
 import { parseDateRangeInput } from "@/lib/dates";
 import { normalizeCollectedFestival } from "./quality";
+import { resolveKoreaCoordinates } from "@/lib/korea-coords";
+
+const VALID_CATEGORIES = new Set(["FOOD", "CULTURE", "ART", "MUSIC", "NATURE", "OTHER"]);
 
 export class UserSubmissionCollector implements FestivalCollector {
-  sourceName = "사용자 다이렉트 제보 및 검수망";
+  sourceName = "사용자 제보 출처";
   sourceType = "USER_SUBMIT" as const;
 
   async collect(params: CollectParams): Promise<CollectedFestival[]> {
+    const result = await this.collectWithStatus(params);
+    return result.items;
+  }
+
+  async collectWithStatus(params: CollectParams): Promise<CollectorRunResult> {
     console.log(`[UserSubmissionCollector] 데이터 수집 시작 (조건: ${JSON.stringify(params)})`);
 
-    // 이 수집기는 실제 DB의 UserSubmission 테이블에서 승인(APPROVED)된 건들을 가져오는 것을 모사하거나
-    // 아직 승인되지 않고 검수 대기 중인 목록 중 실시간 동기화 테스트용 데이터를 반환합니다.
-    try {
-      const submissions = await db.userSubmission.findMany({
-        where: {
-          status: "APPROVED"
-        }
-      });
+    const submissions = await db.userSubmission.findMany({
+      where: {
+        status: "APPROVED",
+      },
+    });
 
-      return submissions.flatMap(sub => {
+    const items = submissions
+      .flatMap((sub) => {
         const parsedRange = parseDateRangeInput(sub.dateRange);
 
         if (!parsedRange) {
@@ -28,26 +34,41 @@ export class UserSubmissionCollector implements FestivalCollector {
           return [];
         }
 
+        const coords = resolveKoreaCoordinates(sub.region, sub.address);
+        const category = VALID_CATEGORIES.has(sub.category)
+          ? (sub.category as CollectedFestival["category"])
+          : "OTHER";
+
         return normalizeCollectedFestival({
           name: sub.name,
           description: sub.description || undefined,
           region: sub.region,
           address: sub.address || undefined,
+          latitude: coords?.latitude,
+          longitude: coords?.longitude,
           startDate: parsedRange.startDate,
           endDate: parsedRange.endDate,
-          category: (sub.category as "FOOD" | "CULTURE" | "ART" | "MUSIC" | "NATURE" | "OTHER") || "OTHER",
+          category,
           officialUrl: sub.sourceUrl || undefined,
+          // 제보 폼에서 수집하지 않는 편의정보는 사실과 다르게 true로 추정하지 않습니다.
           hasParking: false,
           hasShuttle: false,
-          isPetFriendly: true,
-          isChildFriendly: true,
-          sourceName: `${sub.submitterEmail || "익명 제보자"} 제보`,
-          sourceUrl: sub.sourceUrl || ""
+          isPetFriendly: false,
+          isChildFriendly: false,
+          // 개인정보 보호를 위해 제보자 이메일/연락처는 공개 출처명에 노출하지 않습니다.
+          sourceName: this.sourceName,
+          sourceUrl: sub.sourceUrl || "",
         });
+      })
+      .filter((item) => {
+        if (params.region && !item.region.startsWith(params.region)) return false;
+        if (params.category && item.category !== params.category) return false;
+        return true;
       });
-    } catch (e) {
-      console.error("[UserSubmissionCollector] DB 조회 에러 (폴백 모드 전환)", e);
-      return [];
-    }
+
+    return {
+      items,
+      mode: "live",
+    };
   }
 }

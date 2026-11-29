@@ -1,13 +1,14 @@
 // src/app/admin/AdminDashboardClient.tsx
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   AlertCircle,
   Check,
   ChevronRight,
+  Clock,
   Compass,
   Eye,
   EyeOff,
@@ -15,6 +16,7 @@ import {
   Inbox,
   ListTodo,
   LogOut,
+  Phone,
   RefreshCw,
   Search,
   Sliders,
@@ -60,6 +62,7 @@ export function AdminDashboardClient({
 
   const [loadingId, setLoadingId] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [syncLoading, setSyncLoading] = useState(false);
   const [syncReport, setSyncReport] = useState<SyncReport | null>(null);
@@ -67,9 +70,23 @@ export function AdminDashboardClient({
   const [tempScores, setTempScores] = useState<Record<number, number | "">>({});
   const [submissionScores, setSubmissionScores] = useState<Record<number, number | "">>({});
 
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
+
   const showToast = (type: "success" | "error", text: string) => {
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+    }
     setToastMsg({ type, text });
-    setTimeout(() => setToastMsg(null), 4000);
+    toastTimerRef.current = setTimeout(() => {
+      setToastMsg(null);
+      toastTimerRef.current = null;
+    }, 4000);
   };
 
   const handleLogout = async () => {
@@ -98,6 +115,11 @@ export function AdminDashboardClient({
         setSubmissions((prev) =>
           prev.map((sub) => (sub.id === submissionId ? { ...sub, status: "APPROVED" } : sub)),
         );
+        setSubmissionScores((prev) => {
+          const next = { ...prev };
+          delete next[submissionId];
+          return next;
+        });
 
         if (res.festival) {
           setFestivals((prev) =>
@@ -158,6 +180,11 @@ export function AdminDashboardClient({
         setFestivals((prev) =>
           prev.map((fest) => (fest.id === festivalId ? updated : fest)),
         );
+        setTempScores((prev) => {
+          const next = { ...prev };
+          delete next[festivalId];
+          return next;
+        });
       } else {
         showToast("error", res.error || "점수 변경에 실패했습니다.");
       }
@@ -218,7 +245,13 @@ export function AdminDashboardClient({
         setSyncReport(res.report);
         if (res.festivals) setFestivals(res.festivals as Festival[]);
         if (res.submissions) setSubmissions(res.submissions as UserSubmission[]);
-        showToast("success", "자동 수집 및 자율 검증이 완료되어 목록에 반영되었습니다.");
+        const hasError = res.report.collectorStatuses?.some((s) => s.mode === "error");
+        showToast(
+          hasError ? "error" : "success",
+          hasError
+            ? "일부 수집기 호출에 실패했습니다. 아래 수집기 상태와 처리 로그를 확인해주세요."
+            : "자동 수집 및 자율 검증이 완료되어 목록에 반영되었습니다.",
+        );
       } else {
         showToast("error", res.error || "자동 수집 중 오류가 발생했습니다.");
       }
@@ -270,7 +303,7 @@ export function AdminDashboardClient({
       {toastMsg && (
         <div
           role="status"
-          className={`fixed top-20 right-4 z-50 flex items-center space-x-2.5 rounded-lg border-2 bg-card p-4 shadow-md animate-slide-up ${
+          className={`animate-slide-up fixed right-4 top-20 z-50 flex items-center space-x-2.5 rounded-lg border-2 bg-card p-4 shadow-md ${
             toastMsg.type === "success" ? "border-accent text-accent" : "border-destructive text-destructive"
           }`}
         >
@@ -304,7 +337,7 @@ export function AdminDashboardClient({
               <span>수집 및 출처 검토</span>
             </h2>
             <p className="max-w-2xl text-sm leading-6 text-muted-foreground">
-              한국관광공사 TourAPI(`KorService2`), 지자체 보도자료, 지역 뉴스에서 축제 정보를 수집하고 지역·기간·출처 기준으로 자동 병합합니다.
+              한국관광공사 TourAPI(<code className="rounded bg-secondary px-1 py-0.5 text-xs">KorService2</code>), 지자체 보도자료, 지역 뉴스에서 축제 정보를 수집하고 지역·기간·출처 기준으로 자동 병합합니다.
             </p>
           </div>
           <div className="w-full shrink-0 md:w-auto">
@@ -314,7 +347,7 @@ export function AdminDashboardClient({
               onClick={handleAutomatedSync}
               className="flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-primary bg-primary px-5 text-sm font-semibold text-primary-foreground shadow-sm transition-colors hover:bg-primary/92 disabled:cursor-not-allowed disabled:opacity-60 md:w-auto"
             >
-              <RefreshCw size={13} className={syncLoading ? "animate-spin shrink-0" : "shrink-0"} />
+              <RefreshCw size={13} className={syncLoading ? "shrink-0 animate-spin" : "shrink-0"} />
               <span>{syncLoading ? "수집 중..." : "수집 실행"}</span>
             </button>
           </div>
@@ -328,6 +361,31 @@ export function AdminDashboardClient({
                 <span>동기화 결과 (즉시 반영 완료)</span>
               </h3>
             </div>
+
+            {syncReport.collectorStatuses && syncReport.collectorStatuses.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                {syncReport.collectorStatuses.map((status) => (
+                  <div
+                    key={status.sourceType}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1.5 text-xs"
+                  >
+                    <Badge
+                      variant={
+                        status.mode === "live"
+                          ? "success"
+                          : status.mode === "fallback"
+                            ? "warning"
+                            : "destructive"
+                      }
+                    >
+                      {status.mode === "live" ? "실시간" : status.mode === "fallback" ? "폴백" : "실패"}
+                    </Badge>
+                    <span className="font-semibold text-foreground">{status.sourceName}</span>
+                    <span className="text-muted-foreground">{status.count}건</span>
+                  </div>
+                ))}
+              </div>
+            )}
 
             <div className="grid grid-cols-2 gap-3 text-xs font-medium sm:grid-cols-5">
               <div className="space-y-1 rounded-lg border border-border bg-card p-3 text-center">
@@ -407,7 +465,7 @@ export function AdminDashboardClient({
       </div>
 
       {activeTab === "submissions" ? (
-        <div className="space-y-6 animate-slide-up">
+        <div className="animate-slide-up space-y-6">
           <div className="space-y-4 rounded-lg border border-border bg-card p-5 shadow-sm md:p-6">
             <div className="mb-2">
               <h3 className="flex items-center space-x-1.5 text-sm font-semibold text-foreground">
@@ -439,7 +497,13 @@ export function AdminDashboardClient({
                         <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
                           <span>{sub.dateRange}</span>
                           {sub.address && <span>{sub.address}</span>}
-                          {sub.submitterEmail && <span>{sub.submitterEmail}</span>}
+                          {sub.submitterEmail && <span>이메일: {sub.submitterEmail}</span>}
+                          {sub.submitterContact && (
+                            <span className="inline-flex items-center gap-1">
+                              <Phone size={11} className="shrink-0" />
+                              <span>{sub.submitterContact}</span>
+                            </span>
+                          )}
                         </div>
 
                         {safeUrl && (
@@ -533,7 +597,7 @@ export function AdminDashboardClient({
           )}
         </div>
       ) : (
-        <div className="space-y-6 animate-slide-up">
+        <div className="animate-slide-up space-y-6">
           <div className="space-y-4 rounded-lg border border-border bg-card p-5 shadow-sm md:p-6">
             <div className="flex flex-col justify-between gap-4 border-b border-border pb-4 lg:flex-row lg:items-center">
               <h3 className="flex items-center space-x-1.5 text-sm font-semibold text-foreground">
@@ -651,6 +715,18 @@ export function AdminDashboardClient({
                           >
                             <Eye size={13} />
                             <span>공개 전환</span>
+                          </button>
+                        )}
+
+                        {fest.status !== "NEEDS_REVIEW" && (
+                          <button
+                            type="button"
+                            disabled={loadingId !== null || !isWritable}
+                            onClick={() => handleUpdateStatus(fest.id, "NEEDS_REVIEW")}
+                            className="inline-flex h-9 cursor-pointer items-center gap-1 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 text-xs font-semibold text-amber-700 transition-colors hover:bg-amber-500/20 disabled:cursor-not-allowed disabled:opacity-60 dark:text-amber-300"
+                          >
+                            <Clock size={13} />
+                            <span>검토 필요</span>
                           </button>
                         )}
 

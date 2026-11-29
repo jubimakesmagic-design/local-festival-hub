@@ -50,7 +50,7 @@ export default async function Home({ searchParams }: PageProps) {
   const resolvedParams = await searchParams;
 
   const q = typeof resolvedParams.q === "string" ? resolvedParams.q.trim() : "";
-  const region = typeof resolvedParams.region === "string" ? resolvedParams.region : "all";
+  const region = typeof resolvedParams.region === "string" ? resolvedParams.region.trim() : "all";
   const category = typeof resolvedParams.category === "string" ? resolvedParams.category : "all";
   const month = typeof resolvedParams.month === "string" ? resolvedParams.month : "all";
   const rangeStart = typeof resolvedParams.start === "string" ? resolvedParams.start : "";
@@ -60,12 +60,13 @@ export default async function Home({ searchParams }: PageProps) {
   const rawLng = typeof resolvedParams.lng === "string" ? Number(resolvedParams.lng) : NaN;
   const hasUserLocation = isValidKoreaCoordinate(rawLat, rawLng);
 
-  const sort =
+  const requestedSort =
     typeof resolvedParams.sort === "string"
       ? resolvedParams.sort
       : hasUserLocation
         ? "distance"
         : "trust";
+  const sort = requestedSort === "distance" && !hasUserLocation ? "trust" : requestedSort;
 
   const hasParking = resolvedParams.parking === "true";
   const hasShuttle = resolvedParams.shuttle === "true";
@@ -80,23 +81,28 @@ export default async function Home({ searchParams }: PageProps) {
   const andConditions: Prisma.FestivalWhereInput[] = [];
 
   if (q) {
-    where.OR = [
-      { name: { contains: q } },
-      { description: { contains: q } },
-      { region: { contains: q } },
-      { address: { contains: q } },
-      {
-        programs: {
-          some: {
-            OR: [{ name: { contains: q } }, { content: { contains: q } }],
+    andConditions.push({
+      OR: [
+        { name: { contains: q } },
+        { description: { contains: q } },
+        { region: { contains: q } },
+        { address: { contains: q } },
+        {
+          programs: {
+            some: {
+              OR: [{ name: { contains: q } }, { content: { contains: q } }],
+            },
           },
         },
-      },
-    ];
+      ],
+    });
   }
 
-  if (region !== "all") {
-    where.region = { contains: region };
+  // 광역자치단체 접두사 기준으로 매칭해 "광주" 선택 시 "경기 광주시"가 혼입되지 않도록 합니다.
+  if (region !== "all" && region) {
+    andConditions.push({
+      OR: [{ region }, { region: { startsWith: `${region} ` } }],
+    });
   }
 
   if (category !== "all") {
@@ -122,20 +128,32 @@ export default async function Home({ searchParams }: PageProps) {
     }
   }
 
-  // 날짜 범위 필터
-  const parsedStart = parseKoreaDateInput(rangeStart);
+  // 날짜 범위 필터 (한쪽 날짜만 입력하면 열린 구간으로 조회해 UI 표기와 일치시킵니다)
+  const parsedStart = parseKoreaDateInput(rangeStart, false);
   const parsedEnd = parseKoreaDateInput(rangeEnd, true);
-  if (parsedStart || parsedEnd) {
-    let searchStart = parsedStart ?? parseKoreaDateInput(rangeEnd)!;
-    let searchEnd = parsedEnd ?? parseKoreaDateInput(rangeStart, true)!;
+  let chipRangeStart = parsedStart ? rangeStart.trim() : "";
+  let chipRangeEnd = parsedEnd ? rangeEnd.trim() : "";
 
+  if (parsedStart && parsedEnd) {
+    let searchStart = parsedStart;
+    let searchEnd = parsedEnd;
     if (searchStart > searchEnd) {
-      [searchStart, searchEnd] = [searchEnd, searchStart];
+      searchStart = parseKoreaDateInput(rangeEnd, false)!;
+      searchEnd = parseKoreaDateInput(rangeStart, true)!;
+      [chipRangeStart, chipRangeEnd] = [chipRangeEnd, chipRangeStart];
     }
 
     andConditions.push({
       startDate: { lte: searchEnd },
       endDate: { gte: searchStart },
+    });
+  } else if (parsedStart) {
+    andConditions.push({
+      endDate: { gte: parsedStart },
+    });
+  } else if (parsedEnd) {
+    andConditions.push({
+      startDate: { lte: parsedEnd },
     });
   }
 
@@ -209,11 +227,15 @@ export default async function Home({ searchParams }: PageProps) {
 
   const activeChips: string[] = [];
   if (q) activeChips.push(`검색어: ${q}`);
-  if (region !== "all") activeChips.push(`지역: ${region}`);
+  if (region !== "all" && region) activeChips.push(`지역: ${region}`);
   if (month !== "all") activeChips.push(`${month}월 개최`);
   if (category !== "all") activeChips.push(CATEGORY_LABELS[category] || category);
-  if (rangeStart || rangeEnd) activeChips.push(`기간: ${rangeStart || "전체"} ~ ${rangeEnd || "전체"}`);
-  if (progress !== progressDefault && PROGRESS_LABELS[progress]) activeChips.push(PROGRESS_LABELS[progress]);
+  if (chipRangeStart || chipRangeEnd) {
+    activeChips.push(`기간: ${chipRangeStart || "전체"} ~ ${chipRangeEnd || "전체"}`);
+  }
+  if (progress !== progressDefault && PROGRESS_LABELS[progress]) {
+    activeChips.push(PROGRESS_LABELS[progress]);
+  }
   if (hasParking) activeChips.push("주차 가능");
   if (hasShuttle) activeChips.push("셔틀 운영");
   if (isPetFriendly) activeChips.push("반려동물 동반");
@@ -284,7 +306,7 @@ export default async function Home({ searchParams }: PageProps) {
 
         <section className="flex flex-col items-start gap-6 lg:flex-row">
           <Suspense fallback={<div className="h-96 w-64 animate-pulse rounded-lg bg-muted/20" />}>
-            <FestivalFilters />
+            <FestivalFilters resultCount={totalCount} />
           </Suspense>
 
           <div className="w-full flex-1 space-y-4">

@@ -30,9 +30,9 @@
    - 네이티브 날짜 선택기, 행정구역 자동완성(`datalist`), 출처 URL 정규화 검증
    - 읽기 전용 서버리스 배포 환경에서는 쓰기 불가 상태를 자동 감지해 정직하게 안내
 4. **관리자 대시보드 & 자동 수집 (`/admin`, `/api/cron/sync`, `/api/health`):**
-   - `ADMIN_PASSWORD` 기반 HMAC-SHA256 `httpOnly` 세션 쿠키 인증 (운영 환경 미설정 시 자동 잠금)
+   - `ADMIN_PASSWORD` 기반 만료 시각 서명 HMAC-SHA256 `httpOnly` 세션 쿠키 인증 및 로그인 시도 제한 (운영 환경 미설정 시 자동 잠금)
    - 제보 승인(즉시 좌표 매핑 및 정식 축제 생성)·반려, 축제 공개/검토 필요/숨김 전환, 신뢰도 수동 조정
-   - 수동 및 스케줄러(`POST /api/cron/sync`) 기반 다중 수집·중복 병합 파이프라인
+   - 수동 및 스케줄러(`GET`/`POST /api/cron/sync`) 기반 다중 수집·중복 병합 파이프라인 (수집기별 실시간/폴백/실패 상태 리포트)
 
 ---
 
@@ -51,6 +51,10 @@ npm run db:seed
 
 # 4. 개발 서버 실행 (http://localhost:3000)
 npm run dev
+
+# 5. 정적 검사 및 자동화 테스트 실행
+npm run lint
+npm test
 ```
 
 ---

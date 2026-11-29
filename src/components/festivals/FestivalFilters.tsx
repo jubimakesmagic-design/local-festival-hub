@@ -4,8 +4,9 @@
 import { useEffect, useId, useRef } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Check, RotateCcw, SlidersHorizontal, X } from "lucide-react";
+import { parseKoreaDateInput } from "@/lib/dates";
 
-export function FestivalFilters() {
+export function FestivalFilters({ resultCount }: { resultCount?: number }) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -15,7 +16,10 @@ export function FestivalFilters() {
   const currentRegion = searchParams.get("region") || "all";
   const currentCategory = searchParams.get("category") || "all";
   const currentMonth = searchParams.get("month") || "all";
-  const hasDateRange = searchParams.has("start") || searchParams.has("end");
+  const hasDateRange = Boolean(
+    parseKoreaDateInput(searchParams.get("start")) ||
+      parseKoreaDateInput(searchParams.get("end"), true),
+  );
   const hasParking = searchParams.get("parking") === "true";
   const hasShuttle = searchParams.get("shuttle") === "true";
   const isPetFriendly = searchParams.get("pet") === "true";
@@ -144,7 +148,7 @@ export function FestivalFilters() {
   const renderFilterSections = (showDesktopReset: boolean) => (
     <div className="space-y-6 text-sm font-medium">
       <div className="space-y-2.5">
-        <h5 className="text-sm font-semibold text-foreground">지역</h5>
+        <h3 className="text-sm font-semibold text-foreground">지역</h3>
         <div className="grid max-h-72 grid-cols-2 gap-2 overflow-y-auto pr-1">
           {regions.map((reg) => {
             const isSelected = currentRegion === reg.value;
@@ -169,7 +173,7 @@ export function FestivalFilters() {
       </div>
 
       <div className="space-y-2.5">
-        <h5 className="text-sm font-semibold text-foreground">개최 월</h5>
+        <h3 className="text-sm font-semibold text-foreground">개최 월</h3>
         <div className="grid grid-cols-4 gap-1.5">
           {months.map((m) => {
             const isSelected = currentMonth === m.value;
@@ -193,7 +197,7 @@ export function FestivalFilters() {
       </div>
 
       <div className="space-y-2.5">
-        <h5 className="text-sm font-semibold text-foreground">분야</h5>
+        <h3 className="text-sm font-semibold text-foreground">분야</h3>
         <div className="flex flex-col space-y-1.5">
           {categories.map((cat) => {
             const isSelected = currentCategory === cat.value;
@@ -218,7 +222,7 @@ export function FestivalFilters() {
       </div>
 
       <div className="space-y-2.5">
-        <h5 className="text-sm font-semibold text-foreground">진행 상태</h5>
+        <h3 className="text-sm font-semibold text-foreground">진행 상태</h3>
         <div className="flex flex-col space-y-1.5">
           {progressOptions.map((prog) => {
             const isSelected = currentProgress === prog.value;
@@ -243,7 +247,7 @@ export function FestivalFilters() {
       </div>
 
       <div className="space-y-2.5">
-        <h5 className="text-sm font-semibold text-foreground">편의정보</h5>
+        <h3 className="text-sm font-semibold text-foreground">편의정보</h3>
         <div className="space-y-2">
           {[
             { key: "parking", val: hasParking, label: "주차공간 제공" },
@@ -285,10 +289,10 @@ export function FestivalFilters() {
       <aside className="hidden w-64 shrink-0 lg:block" aria-label="축제 상세 조건 필터">
         <div className="sticky top-20 rounded-lg border border-border bg-card p-4 shadow-sm">
           <div className="mb-4 flex flex-row items-center justify-between border-b border-border pb-3">
-            <h4 className="flex items-center space-x-1.5 text-sm font-semibold text-foreground">
+            <h2 className="flex items-center space-x-1.5 text-sm font-semibold text-foreground">
               <SlidersHorizontal size={16} className="text-primary" />
               <span>상세 조건</span>
-            </h4>
+            </h2>
             {activeFilterCount > 0 && (
               <span className="rounded-md bg-primary/10 px-2 py-0.5 text-xs font-semibold text-primary">
                 {activeFilterCount}개 적용
@@ -316,19 +320,20 @@ export function FestivalFilters() {
         ref={dialogRef}
         aria-labelledby={dialogTitleId}
         {...({ closedby: "any" } as Record<string, string>)}
-        className="fixed inset-x-0 bottom-0 top-auto m-0 max-h-[90dvh] w-full max-w-none overflow-hidden rounded-t-xl border-t border-border bg-card p-0 text-foreground shadow-2xl backdrop:bg-black/50 backdrop:backdrop-blur-xs focus:outline-none lg:hidden"
+        className="animate-slide-down fixed inset-x-0 bottom-0 top-auto m-0 max-h-[90dvh] w-full max-w-none overflow-hidden rounded-t-xl border-t border-border bg-card p-0 text-foreground shadow-2xl backdrop:bg-black/50 backdrop:backdrop-blur-xs focus:outline-none lg:hidden"
       >
         <div className="flex max-h-[90dvh] flex-col">
           <div className="flex items-center justify-between border-b border-border px-4 py-3.5">
-            <h4
+            <h2
               id={dialogTitleId}
               className="flex items-center space-x-2 text-base font-bold text-foreground"
             >
               <SlidersHorizontal size={18} className="text-primary" />
               <span>상세 조건 선택</span>
-            </h4>
+            </h2>
             <button
               type="button"
+              data-compact-control="true"
               onClick={() => dialogRef.current?.close()}
               className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-lg bg-secondary text-muted-foreground transition-colors hover:text-foreground"
               aria-label="상세 조건 닫기"
@@ -355,7 +360,7 @@ export function FestivalFilters() {
               onClick={() => dialogRef.current?.close()}
               className="flex h-11 cursor-pointer items-center justify-center rounded-lg bg-primary text-sm font-semibold text-primary-foreground shadow-sm transition-colors hover:bg-primary/92"
             >
-              결과 확인하기
+              {typeof resultCount === "number" ? `결과 ${resultCount}개 보기` : "결과 확인하기"}
             </button>
           </div>
         </div>

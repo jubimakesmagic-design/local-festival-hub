@@ -1,8 +1,9 @@
 // prisma/seed.ts
+import "dotenv/config";
 import { PrismaClient } from "@prisma/client";
 import { PrismaBetterSqlite3 } from "@prisma/adapter-better-sqlite3";
-import path from "path";
 import { seedMassFestivals } from "./mass-festivals";
+import { resolveDatabaseUrl } from "../src/lib/db";
 import {
   normalizeOfficialUrl,
   normalizeRegion,
@@ -11,13 +12,37 @@ import {
 } from "../src/lib/collectors/quality";
 import { resolveKoreaCoordinates } from "../src/lib/korea-coords";
 
+const resolvedDbUrl = resolveDatabaseUrl();
 const adapter = new PrismaBetterSqlite3({
-  url: "file:" + path.resolve(process.cwd(), "prisma/dev.db"),
+  url: resolvedDbUrl,
+  timeout: 5000,
 });
 const prisma = new PrismaClient({ adapter });
 
 async function main() {
-  console.log("🧹 데이터베이스 초기화 중...");
+  const allowReset =
+    process.argv.includes("--reset") || process.env.SEED_RESET === "true";
+
+  const [existingFestivals, existingSubmissions] = await Promise.all([
+    prisma.festival.count(),
+    prisma.userSubmission.count(),
+  ]);
+
+  if ((existingFestivals > 0 || existingSubmissions > 0) && !allowReset) {
+    console.log(
+      `⚠️ 이미 데이터베이스에 데이터(축제 ${existingFestivals}건, 제보 ${existingSubmissions}건)가 존재합니다.`,
+    );
+    console.log(
+      "기존 데이터를 유지하기 위해 초기화를 건너뜁니다. 강제 재시딩이 필요하면 `--reset` 또는 `SEED_RESET=true`를 지정하세요.",
+    );
+    return;
+  }
+
+  if (process.env.NODE_ENV === "production" && !allowReset) {
+    throw new Error("운영 환경에서는 SEED_RESET=true 없이 시드 초기화를 실행할 수 없습니다.");
+  }
+
+  console.log(`🧹 데이터베이스 초기화 중... (${resolvedDbUrl})`);
   await prisma.festivalProgram.deleteMany();
   await prisma.festivalSource.deleteMany();
   await prisma.festival.deleteMany();
@@ -26,7 +51,7 @@ async function main() {
 
   console.log("🌱 주요 대표 축제 및 상세 프로그램 시딩 중...");
 
-  // 1. 대전 빵축제 (2026년 11월 진행 중 대표 축제 - 대전 중구)
+  // 1. 대전 빵축제 (2026년 11월 대표 축제 - 대전 동구)
   await prisma.festival.create({
     data: {
       name: "2026 대전 빵축제",

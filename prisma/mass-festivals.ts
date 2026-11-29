@@ -2,9 +2,14 @@
 // 전국 17개 시도 사계절 축제 시딩 데이터 (2026 봄·여름·가을 + 2026 연말 ~ 2027 겨울 시즌)
 
 import { PrismaClient } from "@prisma/client";
-import { normalizeOfficialUrl, normalizeRegion } from "../src/lib/collectors/quality";
+import {
+  isSpecificSourceUrl,
+  normalizeOfficialUrl,
+  normalizeRegion,
+} from "../src/lib/collectors/quality";
 import { parseKoreaDateInput } from "../src/lib/dates";
 import { resolveKoreaCoordinates } from "../src/lib/korea-coords";
+import { calculateTrustScore } from "../src/lib/trust-score";
 
 interface ProgramInput {
   name: string;
@@ -444,7 +449,7 @@ const winterFestivals: FestivalInput[] = [
     "startDate":"2026-12-24",
     "endDate":"2026-12-27",
     "category":"CULTURE",
-    "officialUrl":"https://imsilasfestival.co.kr",
+    "officialUrl":"https://www.imsil.go.kr/tour/index.imsil",
     "hasParking":true,
     "hasShuttle":true,
     "isPetFriendly":true,
@@ -467,6 +472,8 @@ const winterFestivals: FestivalInput[] = [
   {"name":"안동 암산얼음축제","description":"영남권 최대 천연 얼음 썰매장인 안동 암산유원지에서 전통 썰매, 빙어낚시, 얼음 빙벽 포토존을 즐기는 겨울 축제입니다.","region":"경북 안동시","address":"경상북도 안동시 남후면 암산1길 59 암산유원지","startDate":"2027-01-16","endDate":"2027-01-24","category":"NATURE","officialUrl":"https://www.andong.go.kr/tour","hasParking":true,"hasShuttle":false,"isPetFriendly":false,"isChildFriendly":true},
   {"name":"대관령 눈꽃축제","description":"대관령 고원의 눈꽃 터널과 초대형 눈조각 공원, 양떼목장 연계 겨울 놀이를 즐기는 전통 설원 축제입니다.","region":"강원 평창군","address":"강원특별자치도 평창군 대관령면 대관령로 135-9 송천 일원","startDate":"2027-02-05","endDate":"2027-02-14","category":"NATURE","officialUrl":"https://www.snowfestival.net","hasParking":true,"hasShuttle":false,"isPetFriendly":false,"isChildFriendly":true},
   {"name":"영덕 대게축제","description":"동해안 강구항 일원에서 속이 꽉 찬 겨울·초봄 제철 영덕 박달대게 시식과 대게 경매, 대게 낚시를 즐기는 대표 수산물 축제입니다.","region":"경북 영덕군","address":"경상북도 영덕군 강구면 영덕대게로 132 삼사해상공원·강구항","startDate":"2027-02-25","endDate":"2027-02-28","category":"FOOD","officialUrl":"https://ydcrabfestival.com","hasParking":true,"hasShuttle":true,"isPetFriendly":true,"isChildFriendly":true},
+  {"name":"김해 가야테마파크 겨울 빛축제","description":"경남 김해 가야왕궁과 분성산 일원을 오색 빛 터널과 야간 미디어아트로 수놓는 영남권 대표 겨울 야경 축제입니다.","region":"경남 김해시","address":"경상남도 김해시 가야테마길 161 김해가야테마파크 일원","startDate":"2026-12-05","endDate":"2027-02-28","category":"ART","officialUrl":"https://gaya-park.com","hasParking":true,"hasShuttle":false,"isPetFriendly":false,"isChildFriendly":true,"programs":[{"name":"가야왕궁 일루미네이션 빛의 정원","time":"17:30 - 21:30","content":"왕궁 전각과 정원을 밝히는 대형 LED 조형물 및 야간 포토존"}]},
+  {"name":"거제 장승포항 송년불꽃축제","description":"한 해를 마무리하며 경남 거제 장승포항 앞바다 위에서 음악과 어우러진 해상 불꽃쇼와 새해 소망 행사를 즐기는 겨울 해안 축제입니다.","region":"경남 거제시","address":"경상남도 거제시 장승포동 장승포 수변공원 일원","startDate":"2026-12-31","endDate":"2026-12-31","category":"CULTURE","officialUrl":"https://tour.geoje.go.kr","hasParking":true,"hasShuttle":true,"isPetFriendly":true,"isChildFriendly":true,"programs":[{"name":"송년 음악회 & 장승포항 해상 불꽃쇼","time":"19:00 - 20:30","content":"지역 예술단 공연과 바다 위를 수놓는 송년 멀티미디어 불꽃 연출"}]},
   {"name":"전주 남부시장 한옥마을 야시장","description":"전주 한옥마을 인근 남부시장에서 매주 금·토요일 열리는 상설 야시장. 육전, 삼겹살김밥 등 길거리 별미와 청년 공예 마켓이 운영됩니다.","region":"전북 전주시","address":"전북특별자치도 전주시 완산구 풍남문1길 19-3 남부시장","startDate":"2026-01-01","endDate":"2026-12-31","category":"FOOD","officialUrl":"https://tour.jeonju.go.kr","hasParking":true,"hasShuttle":false,"isPetFriendly":true,"isChildFriendly":true},
   {"name":"여수 밤바다 낭만버스킹 페스타","description":"여수 이순신광장과 해양공원 해안 산책로를 따라 아름다운 바다 야경과 거리 음악 공연이 펼쳐지는 상설 야간 문화 프로그램입니다.","region":"전남 여수시","address":"전라남도 여수시 중앙동 이순신광장 및 종포해양공원 일원","startDate":"2026-04-01","endDate":"2026-11-30","category":"MUSIC","officialUrl":"https://www.yeosu.go.kr/tour","hasParking":true,"hasShuttle":false,"isPetFriendly":true,"isChildFriendly":true},
 ];
@@ -478,8 +485,6 @@ const allFestivals: FestivalInput[] = [
   ...winterFestivals,
 ];
 
-const TRUST_SCORES = [91, 93, 94, 95, 96, 97, 98];
-
 const VIEW_COUNTS = [
   42, 78, 114, 156, 189, 212, 245, 289, 64, 98,
   134, 176, 205, 238, 274, 310, 53, 87, 125, 168,
@@ -490,13 +495,23 @@ export async function seedMassFestivals(prisma: PrismaClient) {
 
   for (let i = 0; i < allFestivals.length; i++) {
     const f = allFestivals[i];
-    const trustScore = TRUST_SCORES[i % TRUST_SCORES.length];
     const views = VIEW_COUNTS[i % VIEW_COUNTS.length];
     const normalizedRegion = normalizeRegion(f.region);
     const officialUrl = normalizeOfficialUrl(f.officialUrl) || null;
     const coords = resolveKoreaCoordinates(normalizedRegion, f.address);
     const startDate = parseKoreaDateInput(f.startDate, false)!;
     const endDate = parseKoreaDateInput(f.endDate, true)!;
+    const hasSpecificUrl = isSpecificSourceUrl(officialUrl);
+    const trustScore = calculateTrustScore({
+      hasOfficialUrl: !!officialUrl,
+      sourceTypes: officialUrl ? ["LOCAL_GOV"] : [],
+      hasDate: true,
+      hasAddress: !!f.address,
+      hasParkingOrShuttle: f.hasParking || f.hasShuttle,
+      hasUsableSourceUrl: hasSpecificUrl,
+      sourceCount: hasSpecificUrl ? 1 : 0,
+      hasDescription: !!f.description,
+    });
 
     await prisma.festival.create({
       data: {

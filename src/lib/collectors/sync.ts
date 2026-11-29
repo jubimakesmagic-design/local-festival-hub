@@ -5,9 +5,10 @@ import { VisitKoreaCollector } from "./visitKoreaCollector";
 import { NewsCollector } from "./newsCollector";
 import { LocalGovernmentCollector } from "./localGovernmentCollector";
 import { UserSubmissionCollector } from "./userSubmissionCollector";
-import { CollectedFestival } from "./types";
+import { CollectedFestival, FestivalCollector } from "./types";
 import {
   isLikelyStockImage,
+  isSpecificSourceUrl,
   isUsableUrl,
   normalizeCollectedFestival,
   normalizeRegion,
@@ -21,12 +22,21 @@ export type ScrapedFestival = CollectedFestival & {
   sourceType: "LOCAL_GOV" | "NEWS" | "USER_SUBMIT" | "VISIT_KOREA";
 };
 
+export interface CollectorStatusSummary {
+  sourceName: string;
+  sourceType: FestivalCollector["sourceType"];
+  mode: "live" | "fallback" | "error";
+  count: number;
+  message?: string;
+}
+
 export interface SyncReport {
   collectedCount: number;
   skippedCount: number;
   mergedCount: number;
   createdVerifiedCount: number;
   createdReviewCount: number;
+  collectorStatuses: CollectorStatusSummary[];
   details: string[];
 }
 
@@ -34,55 +44,13 @@ type ExistingFestival = Festival & {
   sources: FestivalSource[];
 };
 
-function isDuplicate(scraped: CollectedFestival, existing: ExistingFestival): boolean {
-  const sourceUrl = normalizeUrl(scraped.sourceUrl);
-  if (
-    sourceUrl &&
-    isSpecificSourceUrl(sourceUrl) &&
-    existing.sources.some((source) => normalizeUrl(source.url) === sourceUrl)
-  ) {
-    return true;
-  }
+const PROVINCE_PREFIX_RE =
+  /^(?:서울|부산|대구|인천|광주|대전|울산|세종|경기|강원|충북|충남|전북|전남|경북|경남|제주)/;
 
-  const nameScore = getNameSimilarity(scraped.name, existing.name);
-  const regionMatches = hasRegionOverlap(scraped.region, existing.region);
-  const datesMatch = datesOverlapOrNear(
-    scraped.startDate,
-    scraped.endDate,
-    existing.startDate,
-    existing.endDate,
-  );
+let activeSyncPromise: Promise<SyncReport> | null = null;
 
-  if (nameScore >= 0.82 && datesMatch) return true;
-  if (nameScore >= 0.68 && regionMatches && datesMatch) return true;
-
-  return false;
-}
-
-function isSpecificSourceUrl(url: string) {
-  try {
-    const parsed = new URL(url);
-    const path = parsed.pathname.replace(/\/+$/, "");
-
-    if (parsed.hostname === "korean.visitkorea.or.kr" && path === "/main/fes_main.do") {
-      return false;
-    }
-
-    return path.length > 1 || parsed.searchParams.size > 0;
-  } catch {
-    return false;
-  }
-}
-
-function getStorageSourceUrl(festival: CollectedFestival) {
-  const sourceUrl = normalizeUrl(festival.sourceUrl);
-  if (sourceUrl && isSpecificSourceUrl(sourceUrl)) return sourceUrl;
-
-  return normalizeUrl(festival.officialUrl) || sourceUrl;
-}
-
-function normalizeNameForMatch(value: string) {
-  return value
+export function normalizeNameForMatch(value: string) {
+  const cleaned = value
     .toLowerCase()
     .replace(/20\d{2}/g, "")
     .replace(/제\s*\d+\s*회/g, "")
@@ -90,12 +58,17 @@ function normalizeNameForMatch(value: string) {
     .replace(/[·ㆍ]/g, "")
     .replace(/\s+/g, "")
     .replace(/축제|페스티벌|문화제|대축제|박람회|행사/g, "");
+
+  if (cleaned) return cleaned;
+  return value.toLowerCase().replace(/[^가-힣a-z0-9]/g, "");
 }
 
-function getNameSimilarity(a: string, b: string) {
-  const left = normalizeNameForMatch(a);
-  const right = normalizeNameForMatch(b);
+function stripLeadingProvince(normalizedName: string) {
+  const stripped = normalizedName.replace(PROVINCE_PREFIX_RE, "");
+  return stripped.length >= 3 ? stripped : normalizedName;
+}
 
+function computeRawSimilarity(left: string, right: string) {
   if (!left || !right) return 0;
   if (left === right) return 1;
   if (left.includes(right) || right.includes(left)) {
@@ -110,15 +83,39 @@ function getNameSimilarity(a: string, b: string) {
   return union === 0 ? 0 : intersection / union;
 }
 
-function hasRegionOverlap(left: string, right: string) {
+export function getNameSimilarity(a: string, b: string, sameRegion = false) {
+  const left = normalizeNameForMatch(a);
+  const right = normalizeNameForMatch(b);
+
+  let score = computeRawSimilarity(left, right);
+  if (sameRegion) {
+    // 같은 지역 내에서는 "제주 성산일출축제"와 "성산일출축제"처럼 시도 접두사 유무 차이를 보정합니다.
+    const strippedScore = computeRawSimilarity(
+      stripLeadingProvince(left),
+      stripLeadingProvince(right),
+    );
+    score = Math.max(score, strippedScore);
+  }
+
+  return score;
+}
+
+export function hasRegionOverlap(left: string, right: string) {
   const normalizedLeft = normalizeRegion(left);
   const normalizedRight = normalizeRegion(right);
 
   if (normalizedLeft === "전국" || normalizedRight === "전국") return false;
-  return normalizedLeft.includes(normalizedRight) || normalizedRight.includes(normalizedLeft);
+  if (normalizedLeft === normalizedRight) return true;
+
+  const leftParts = normalizedLeft.split(" ");
+  const rightParts = normalizedRight.split(" ");
+  if (leftParts[0] !== rightParts[0]) return false;
+
+  // 광역만 있는 경우와 시군구까지 있는 경우를 같은 권역으로 간주
+  return leftParts.length === 1 || rightParts.length === 1;
 }
 
-function datesOverlapOrNear(
+export function datesOverlapOrNear(
   scrapedStart: Date,
   scrapedEnd: Date,
   existingStart: Date,
@@ -131,6 +128,41 @@ function datesOverlapOrNear(
   const existingEndMs = existingEnd.getTime();
 
   return scrapedStartMs <= existingEndMs && scrapedEndMs >= existingStartMs;
+}
+
+export function isDuplicateFestival(
+  scraped: Pick<CollectedFestival, "name" | "region" | "startDate" | "endDate" | "sourceUrl">,
+  existing: Pick<ExistingFestival, "name" | "region" | "startDate" | "endDate" | "sources">,
+): boolean {
+  const sourceUrl = normalizeUrl(scraped.sourceUrl);
+  if (
+    sourceUrl &&
+    isSpecificSourceUrl(sourceUrl) &&
+    existing.sources.some((source) => normalizeUrl(source.url) === sourceUrl)
+  ) {
+    return true;
+  }
+
+  const regionMatches = hasRegionOverlap(scraped.region, existing.region);
+  const nameScore = getNameSimilarity(scraped.name, existing.name, regionMatches);
+  const datesMatch = datesOverlapOrNear(
+    scraped.startDate,
+    scraped.endDate,
+    existing.startDate,
+    existing.endDate,
+  );
+
+  if (nameScore >= 0.82 && datesMatch) return true;
+  if (nameScore >= 0.68 && regionMatches && datesMatch) return true;
+
+  return false;
+}
+
+function getStorageSourceUrl(festival: CollectedFestival) {
+  const sourceUrl = normalizeUrl(festival.sourceUrl);
+  if (sourceUrl && isSpecificSourceUrl(sourceUrl)) return sourceUrl;
+
+  return normalizeUrl(festival.officialUrl) || sourceUrl;
 }
 
 function prepareScrapedFestival(item: ScrapedFestival): {
@@ -197,6 +229,19 @@ export async function syncFestivals(): Promise<SyncReport> {
     throw new Error("현재 읽기 전용 데이터베이스 환경이므로 동기화 결과를 저장할 수 없습니다.");
   }
 
+  // 동시 실행으로 인한 중복 레코드 생성을 방지합니다.
+  if (activeSyncPromise) {
+    return activeSyncPromise;
+  }
+
+  activeSyncPromise = runSyncFestivalsInternal().finally(() => {
+    activeSyncPromise = null;
+  });
+
+  return activeSyncPromise;
+}
+
+async function runSyncFestivalsInternal(): Promise<SyncReport> {
   console.log("[SyncEngine] 자율 수집 및 교차 검증 배치 엔진을 기동합니다.");
 
   const report: SyncReport = {
@@ -205,10 +250,11 @@ export async function syncFestivals(): Promise<SyncReport> {
     mergedCount: 0,
     createdVerifiedCount: 0,
     createdReviewCount: 0,
+    collectorStatuses: [],
     details: [],
   };
 
-  const collectors = [
+  const collectors: FestivalCollector[] = [
     new VisitKoreaCollector(),
     new NewsCollector(),
     new LocalGovernmentCollector(),
@@ -218,9 +264,31 @@ export async function syncFestivals(): Promise<SyncReport> {
   const collectedBySource = await Promise.all(
     collectors.map(async (collector) => {
       try {
-        const data = await collector.collect({});
-        console.log(`[SyncEngine] [${collector.sourceName}] 수집 성공 - ${data.length}건`);
-        return data
+        const runResult = collector.collectWithStatus
+          ? await collector.collectWithStatus({})
+          : { items: await collector.collect({}), mode: "live" as const };
+
+        report.collectorStatuses.push({
+          sourceName: collector.sourceName,
+          sourceType: collector.sourceType,
+          mode: runResult.mode,
+          count: runResult.items.length,
+          message: runResult.notice,
+        });
+
+        if (runResult.mode === "fallback") {
+          report.details.push(
+            `[폴백 모드] ${collector.sourceName} — ${runResult.notice || "내장 데이터셋 사용"} (${runResult.items.length}건)`,
+          );
+        } else if (runResult.notice) {
+          report.details.push(`[수집 안내] ${collector.sourceName} — ${runResult.notice}`);
+        }
+
+        console.log(
+          `[SyncEngine] [${collector.sourceName}] ${runResult.mode} 수집 완료 - ${runResult.items.length}건`,
+        );
+
+        return runResult.items
           .map((item) => {
             const prepared = prepareScrapedFestival({
               ...item,
@@ -240,8 +308,16 @@ export async function syncFestivals(): Promise<SyncReport> {
           })
           .filter((item): item is ScrapedFestival => item !== null);
       } catch (error) {
+        const message = error instanceof Error ? error.message : "알 수 없는 오류";
         console.error(`[SyncEngine] [${collector.sourceName}] 수집 중 에러 발생:`, error);
-        report.details.push(`[수집 에러] ${collector.sourceName} 호출 실패`);
+        report.collectorStatuses.push({
+          sourceName: collector.sourceName,
+          sourceType: collector.sourceType,
+          mode: "error",
+          count: 0,
+          message,
+        });
+        report.details.push(`[수집 실패] ${collector.sourceName}: ${message}`);
         return [];
       }
     }),
@@ -262,13 +338,14 @@ export async function syncFestivals(): Promise<SyncReport> {
   });
 
   for (const scraped of allCollected) {
-    const matched = existingFestivals.find((existing) => isDuplicate(scraped, existing));
+    const matched = existingFestivals.find((existing) => isDuplicateFestival(scraped, existing));
 
     if (matched) {
       const updatedDescription = matched.description || scraped.description || null;
+      // 기존에 등록된 실물 이미지를 우선 보존하고, 없거나 스톡 이미지인 경우에만 수집 이미지로 보강합니다.
       const updatedImageUrl = (() => {
-        if (scraped.imageUrl && !isLikelyStockImage(scraped.imageUrl)) return scraped.imageUrl;
         if (matched.imageUrl && !isLikelyStockImage(matched.imageUrl)) return matched.imageUrl;
+        if (scraped.imageUrl && !isLikelyStockImage(scraped.imageUrl)) return scraped.imageUrl;
         return null;
       })();
       const updatedOfficialUrl =
@@ -289,26 +366,29 @@ export async function syncFestivals(): Promise<SyncReport> {
       const sourceExists = normalizedScrapedSourceUrl
         ? matched.sources.some((s) => normalizeUrl(s.url) === normalizedScrapedSourceUrl)
         : false;
-      if (normalizedScrapedSourceUrl && !sourceExists) {
-        const createdSource = await db.festivalSource.create({
-          data: {
-            festivalId: matched.id,
-            name: scraped.sourceName,
-            url: normalizedScrapedSourceUrl,
-            type: scraped.sourceType,
-          },
-        });
-        matched.sources.push(createdSource);
-      }
 
-      const uniqueSourceTypes = Array.from(new Set(matched.sources.map((s) => s.type)));
-      const creditableSourceCount = matched.sources.filter((source) => {
-        const url = normalizeUrl(source.url);
-        return !!url && isSpecificSourceUrl(url);
-      }).length;
+      const prospectiveSources = [
+        ...matched.sources,
+        ...(normalizedScrapedSourceUrl && !sourceExists
+          ? [
+              {
+                type: scraped.sourceType,
+                url: normalizedScrapedSourceUrl,
+              },
+            ]
+          : []),
+      ];
+
+      const uniqueSourceTypes = Array.from(new Set(prospectiveSources.map((s) => s.type)));
+      const creditableSourceCount = prospectiveSources.filter((source) =>
+        isSpecificSourceUrl(source.url),
+      ).length;
+
       const trustScoreInput = buildTrustScoreInput(
         {
           ...scraped,
+          startDate: matched.startDate,
+          endDate: matched.endDate,
           description: updatedDescription || undefined,
           officialUrl: updatedOfficialUrl || undefined,
           address: updatedAddress || undefined,
@@ -343,23 +423,43 @@ export async function syncFestivals(): Promise<SyncReport> {
         );
       }
 
-      await db.festival.update({
-        where: { id: matched.id },
-        data: {
-          description: updatedDescription,
-          address: updatedAddress,
-          latitude: updatedLatitude,
-          longitude: updatedLongitude,
-          imageUrl: updatedImageUrl,
-          officialUrl: updatedOfficialUrl,
-          hasParking: updatedParking,
-          hasShuttle: updatedShuttle,
-          isPetFriendly: updatedPet,
-          isChildFriendly: updatedChild,
-          trustScore: newScore,
-          status: newStatus,
-        },
+      const createdSource = await db.$transaction(async (tx) => {
+        const addedSource =
+          normalizedScrapedSourceUrl && !sourceExists
+            ? await tx.festivalSource.create({
+                data: {
+                  festivalId: matched.id,
+                  name: scraped.sourceName,
+                  url: normalizedScrapedSourceUrl,
+                  type: scraped.sourceType,
+                },
+              })
+            : null;
+
+        await tx.festival.update({
+          where: { id: matched.id },
+          data: {
+            description: updatedDescription,
+            address: updatedAddress,
+            latitude: updatedLatitude,
+            longitude: updatedLongitude,
+            imageUrl: updatedImageUrl,
+            officialUrl: updatedOfficialUrl,
+            hasParking: updatedParking,
+            hasShuttle: updatedShuttle,
+            isPetFriendly: updatedPet,
+            isChildFriendly: updatedChild,
+            trustScore: newScore,
+            status: newStatus,
+          },
+        });
+
+        return addedSource;
       });
+
+      if (createdSource) {
+        matched.sources.push(createdSource);
+      }
 
       Object.assign(matched, {
         description: updatedDescription,

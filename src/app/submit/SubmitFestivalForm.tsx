@@ -206,6 +206,7 @@ export function SubmitFestivalForm({ isWritable }: { isWritable: boolean }) {
           <Input
             id="submit-name"
             name="name"
+            maxLength={120}
             value={formData.name}
             onChange={(e) => setFormData({ ...formData, name: e.target.value })}
             placeholder="예: 영산포 홍어·한우축제, 성북동 플리마켓"
@@ -228,6 +229,7 @@ export function SubmitFestivalForm({ isWritable }: { isWritable: boolean }) {
               id="submit-region"
               name="region"
               list="korea-region-suggestions"
+              maxLength={60}
               value={formData.region}
               onChange={(e) => setFormData({ ...formData, region: e.target.value })}
               placeholder="예: 전남 나주시, 대전 유성구"
@@ -277,6 +279,7 @@ export function SubmitFestivalForm({ isWritable }: { isWritable: boolean }) {
             id="submit-address"
             name="address"
             autoComplete="street-address"
+            maxLength={200}
             value={formData.address}
             onChange={(e) => setFormData({ ...formData, address: e.target.value })}
             placeholder="예: 영산강 둔치체육공원 야외광장"
@@ -333,6 +336,7 @@ export function SubmitFestivalForm({ isWritable }: { isWritable: boolean }) {
           <textarea
             id="submit-description"
             name="description"
+            maxLength={2000}
             value={formData.description}
             onChange={(e) => setFormData({ ...formData, description: e.target.value })}
             placeholder="축제의 주요 프로그램, 입장료, 주차/셔틀 안내 등 도움이 되는 정보를 적어주세요."
@@ -358,6 +362,7 @@ export function SubmitFestivalForm({ isWritable }: { isWritable: boolean }) {
             autoCorrect="off"
             autoCapitalize="none"
             spellCheck={false}
+            maxLength={500}
             value={formData.sourceUrl}
             onChange={(e) => setFormData({ ...formData, sourceUrl: e.target.value })}
             placeholder="https://www.example.go.kr/festival"
@@ -369,6 +374,9 @@ export function SubmitFestivalForm({ isWritable }: { isWritable: boolean }) {
           <legend className="text-sm font-semibold text-foreground">
             제보자 연락처 (선택)
           </legend>
+          <p className="text-xs leading-5 text-muted-foreground">
+            입력하신 이메일·전화번호는 관리자 확인 용도로만 사용되며 외부 축제 페이지에는 공개되지 않습니다.
+          </p>
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             <div className="space-y-1.5">
               <label htmlFor="submit-email" className="block text-xs text-muted-foreground">
@@ -382,6 +390,7 @@ export function SubmitFestivalForm({ isWritable }: { isWritable: boolean }) {
                 autoCorrect="off"
                 autoCapitalize="none"
                 spellCheck={false}
+                maxLength={120}
                 value={formData.submitterEmail}
                 onChange={(e) => setFormData({ ...formData, submitterEmail: e.target.value })}
                 placeholder="name@example.com"
@@ -397,6 +406,7 @@ export function SubmitFestivalForm({ isWritable }: { isWritable: boolean }) {
                 name="submitterContact"
                 type="tel"
                 autoComplete="tel"
+                maxLength={40}
                 value={formData.submitterContact}
                 onChange={(e) => setFormData({ ...formData, submitterContact: e.target.value })}
                 placeholder="010-0000-0000"

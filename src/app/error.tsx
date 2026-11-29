@@ -1,15 +1,28 @@
 "use client";
 
+import { useEffect } from "react";
 import { AlertTriangle, RotateCcw } from "lucide-react";
 
 export default function Error({
   error,
   reset,
+  unstable_retry,
 }: {
   error: Error & { digest?: string };
   reset: () => void;
+  unstable_retry?: () => void;
 }) {
-  console.error("[AppErrorBoundary]", error);
+  useEffect(() => {
+    console.error("[AppErrorBoundary]", error);
+  }, [error]);
+
+  const handleRetry = () => {
+    if (unstable_retry) {
+      unstable_retry();
+    } else {
+      reset();
+    }
+  };
 
   return (
     <div className="min-h-[70vh] bg-background px-4 py-16">
@@ -23,7 +36,7 @@ export default function Error({
         </p>
         <button
           type="button"
-          onClick={reset}
+          onClick={handleRetry}
           className="press-button mt-6 h-11 rounded-lg px-5 text-sm font-semibold"
         >
           <RotateCcw size={17} className="mr-2 shrink-0" />

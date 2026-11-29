@@ -3,13 +3,21 @@
 
 import { useRouter, useSearchParams } from "next/navigation";
 import { Select } from "@/components/ui/Select";
+import { isValidKoreaCoordinate } from "@/lib/korea-coords";
 
 export function FestivalSort() {
   const router = useRouter();
   const searchParams = useSearchParams();
 
-  const hasLocation = Boolean(searchParams.get("lat") && searchParams.get("lng"));
-  const currentSort = searchParams.get("sort") || (hasLocation ? "distance" : "trust");
+  const rawLat = searchParams.get("lat");
+  const rawLng = searchParams.get("lng");
+  const hasLocation =
+    rawLat !== null &&
+    rawLng !== null &&
+    isValidKoreaCoordinate(Number(rawLat), Number(rawLng));
+
+  const requestedSort = searchParams.get("sort") || (hasLocation ? "distance" : "trust");
+  const currentSort = requestedSort === "distance" && !hasLocation ? "trust" : requestedSort;
 
   const handleSortChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
     const params = new URLSearchParams(searchParams.toString());
@@ -32,9 +40,7 @@ export function FestivalSort() {
         onChange={handleSortChange}
         className="h-12 rounded-lg border-border bg-background py-3 text-base font-medium shadow-sm"
       >
-        {(hasLocation || currentSort === "distance") && (
-          <option value="distance">내 주변 가까운 순</option>
-        )}
+        {hasLocation && <option value="distance">내 주변 가까운 순</option>}
         <option value="trust">신뢰도 높은 순</option>
         <option value="date">축제 시작일순</option>
         <option value="newest">최근 등록순</option>

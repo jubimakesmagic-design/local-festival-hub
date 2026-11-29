@@ -1,8 +1,8 @@
 // src/components/festivals/FestivalMapPlaceholder.tsx
 "use client";
 
-import { useState } from "react";
-import { Check, Copy, ExternalLink, MapPin, Navigation } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Check, Copy, ExternalLink, Info, MapPin, Navigation } from "lucide-react";
 import { Card } from "@/components/ui/Card";
 import { isValidKoreaCoordinate } from "@/lib/korea-coords";
 
@@ -11,6 +11,7 @@ export interface FestivalMapPlaceholderProps {
   festivalName: string;
   latitude?: number | null;
   longitude?: number | null;
+  isApproximate?: boolean;
 }
 
 export function FestivalMapPlaceholder({
@@ -18,8 +19,18 @@ export function FestivalMapPlaceholder({
   festivalName,
   latitude,
   longitude,
+  isApproximate = false,
 }: FestivalMapPlaceholderProps) {
-  const [copied, setCopied] = useState(false);
+  const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "error">("idle");
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+      }
+    };
+  }, []);
 
   const kakaoMapSearchUrl = `https://map.kakao.com/?q=${encodeURIComponent(address)}`;
   const naverMapSearchUrl = `https://map.naver.com/v5/search/${encodeURIComponent(address)}`;
@@ -29,13 +40,21 @@ export function FestivalMapPlaceholder({
     ? `https://www.openstreetmap.org/export/embed.html?bbox=${(longitude! - 0.025).toFixed(5)}%2C${(latitude! - 0.015).toFixed(5)}%2C${(longitude! + 0.025).toFixed(5)}%2C${(latitude! + 0.015).toFixed(5)}&layer=mapnik&marker=${latitude!.toFixed(5)}%2C${longitude!.toFixed(5)}`
     : null;
 
+  const scheduleReset = () => {
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+    }
+    timerRef.current = setTimeout(() => setCopyStatus("idle"), 2500);
+  };
+
   const handleCopyAddress = async () => {
     try {
       await navigator.clipboard.writeText(address);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2500);
+      setCopyStatus("copied");
+      scheduleReset();
     } catch {
-      // 클립보드 권한이 막힌 환경에서는 조용히 무시
+      setCopyStatus("error");
+      scheduleReset();
     }
   };
 
@@ -49,6 +68,11 @@ export function FestivalMapPlaceholder({
           <div>
             <h2 className="text-base font-semibold text-foreground">{festivalName} 위치 및 길찾기</h2>
             <p className="mt-1 text-sm leading-6 text-muted-foreground">{address}</p>
+            {copyStatus === "error" && (
+              <p role="alert" className="mt-1 text-xs font-medium text-destructive">
+                클립보드 권한이 제한되어 복사하지 못했습니다. 위 주소를 직접 선택해 복사해 주세요.
+              </p>
+            )}
           </div>
         </div>
 
@@ -58,8 +82,12 @@ export function FestivalMapPlaceholder({
             onClick={handleCopyAddress}
             className="flex h-10 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 text-sm font-semibold text-foreground transition-colors hover:border-primary hover:text-primary md:flex-initial"
           >
-            {copied ? <Check size={15} className="text-emerald-600" /> : <Copy size={15} />}
-            <span>{copied ? "주소 복사됨" : "주소 복사"}</span>
+            {copyStatus === "copied" ? (
+              <Check size={15} className="text-emerald-600 dark:text-emerald-400" />
+            ) : (
+              <Copy size={15} />
+            )}
+            <span>{copyStatus === "copied" ? "주소 복사됨" : "주소 복사"}</span>
           </button>
           <a
             href={kakaoMapSearchUrl}
@@ -93,6 +121,14 @@ export function FestivalMapPlaceholder({
             referrerPolicy="no-referrer-when-downgrade"
             className="h-64 w-full border-0 md:h-72"
           />
+          {isApproximate && (
+            <div className="flex items-center gap-2 border-t border-border bg-secondary/40 px-4 py-2.5 text-xs text-muted-foreground">
+              <Info size={14} className="shrink-0 text-primary" />
+              <span>
+                지도 핀은 시·군·구 중심 기준 대략적 위치입니다. 정확한 행사장 위치는 카카오맵·네이버 지도 길찾기를 이용해 주세요.
+              </span>
+            </div>
+          )}
         </div>
       )}
     </Card>

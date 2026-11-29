@@ -25,8 +25,15 @@ export interface CollectParams {
   category?: string;
 }
 
+export interface CollectorRunResult {
+  items: CollectedFestival[];
+  mode: "live" | "fallback";
+  notice?: string;
+}
+
 export interface FestivalCollector {
   sourceName: string;
   sourceType: "LOCAL_GOV" | "NEWS" | "USER_SUBMIT" | "VISIT_KOREA";
   collect(params: CollectParams): Promise<CollectedFestival[]>;
+  collectWithStatus?(params: CollectParams): Promise<CollectorRunResult>;
 }

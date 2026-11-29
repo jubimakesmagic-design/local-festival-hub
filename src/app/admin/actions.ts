@@ -6,12 +6,20 @@ import { db, isDatabaseWritable } from "@/lib/db";
 import { calculateTrustScore } from "@/lib/trust-score";
 import { syncFestivals } from "@/lib/collectors/sync";
 import { parseDateRangeInput } from "@/lib/dates";
-import { normalizeOfficialUrl, normalizeRegion } from "@/lib/collectors/quality";
+import {
+  isSpecificSourceUrl,
+  normalizeOfficialUrl,
+  normalizeRegion,
+} from "@/lib/collectors/quality";
 import { resolveKoreaCoordinates } from "@/lib/korea-coords";
 import {
   assertAdminAuthorized,
+  checkAdminLoginRateLimit,
+  clearAdminLoginFailures,
   clearAdminSessionCookie,
   getAdminAuthMode,
+  getAdminClientKey,
+  recordAdminLoginFailure,
   setAdminSessionCookie,
   verifyAdminPassword,
 } from "@/lib/admin-auth";
@@ -35,7 +43,7 @@ async function guardAdminWrite(): Promise<{ ok: true } | { ok: false; error: str
 }
 
 /**
- * 관리자 비밀번호 로그인 처리 (HTTP-Only 서명 세션 쿠키 발급)
+ * 관리자 비밀번호 로그인 처리 (HTTP-Only 서명 세션 쿠키 발급 + 시도 횟수 제한)
  */
 export async function loginAdminAction(password: string) {
   const mode = getAdminAuthMode();
@@ -51,13 +59,25 @@ export async function loginAdminAction(password: string) {
     return { success: true };
   }
 
+  const clientKey = await getAdminClientKey();
+  const rateLimit = checkAdminLoginRateLimit(clientKey);
+  if (!rateLimit.allowed) {
+    const minutes = Math.ceil(rateLimit.retryAfterSec / 60);
+    return {
+      success: false,
+      error: `로그인 시도가 너무 많습니다. 약 ${minutes}분 후 다시 시도해주세요.`,
+    };
+  }
+
   if (!verifyAdminPassword(password)) {
+    recordAdminLoginFailure(clientKey);
     return {
       success: false,
       error: "관리자 비밀번호가 일치하지 않습니다.",
     };
   }
 
+  clearAdminLoginFailures(clientKey);
   await setAdminSessionCookie();
   revalidatePath("/admin");
   return { success: true };
@@ -101,6 +121,7 @@ export async function approveSubmissionAction(submissionId: number, customScore?
 
     const normalizedRegion = normalizeRegion(submission.region);
     const normalizedSourceUrl = normalizeOfficialUrl(submission.sourceUrl);
+    const hasSpecificUrl = isSpecificSourceUrl(normalizedSourceUrl);
     const resolvedCoords = resolveKoreaCoordinates(normalizedRegion, submission.address);
 
     let calculatedScore = customScore;
@@ -111,8 +132,8 @@ export async function approveSubmissionAction(submissionId: number, customScore?
         hasDate: true,
         hasAddress: !!submission.address,
         hasParkingOrShuttle: false,
-        hasUsableSourceUrl: !!normalizedSourceUrl,
-        sourceCount: normalizedSourceUrl ? 1 : 0,
+        hasUsableSourceUrl: hasSpecificUrl,
+        sourceCount: hasSpecificUrl ? 1 : 0,
         hasDescription: !!submission.description,
       });
     } else {
@@ -120,6 +141,16 @@ export async function approveSubmissionAction(submissionId: number, customScore?
     }
 
     const result = await db.$transaction(async (tx) => {
+      // 동시 승인 경쟁 조건을 방지하기 위해 트랜잭션 내에서 PENDING 상태를 원자적으로 선점합니다.
+      const claimed = await tx.userSubmission.updateMany({
+        where: { id: submissionId, status: "PENDING" },
+        data: { status: "APPROVED" },
+      });
+
+      if (claimed.count !== 1) {
+        return null;
+      }
+
       const festival = await tx.festival.create({
         data: {
           name: submission.name.trim(),
@@ -142,20 +173,20 @@ export async function approveSubmissionAction(submissionId: number, customScore?
         await tx.festivalSource.create({
           data: {
             festivalId: festival.id,
-            name: `${submission.submitterEmail || "익명 제보자"} 제보 출처`,
+            // 제보자 개인정보(이메일/전화번호)는 공개 출처에 노출하지 않습니다.
+            name: "사용자 제보 출처",
             url: normalizedSourceUrl,
             type: "USER_SUBMIT",
           },
         });
       }
 
-      await tx.userSubmission.update({
-        where: { id: submissionId },
-        data: { status: "APPROVED" },
-      });
-
       return festival;
     });
+
+    if (!result) {
+      return { success: false, error: "이미 처리가 완료된 제보서입니다." };
+    }
 
     revalidatePath("/");
     revalidatePath(`/festivals/${result.id}`);
@@ -164,7 +195,7 @@ export async function approveSubmissionAction(submissionId: number, customScore?
     return {
       success: true,
       festivalId: result.id,
-      festival: JSON.parse(JSON.stringify(result)),
+      festival: result,
     };
   } catch (error) {
     console.error("[AdminAction] 제보 승인 처리 오류:", error);
@@ -245,7 +276,7 @@ export async function adjustFestivalScoreAction(festivalId: number, newScore: nu
 
     return {
       success: true,
-      festival: JSON.parse(JSON.stringify(updated)),
+      festival: updated,
     };
   } catch (error) {
     console.error("[AdminAction] 신뢰도 점수 조정 오류:", error);
@@ -281,7 +312,7 @@ export async function updateFestivalStatusAction(
 
     return {
       success: true,
-      festival: JSON.parse(JSON.stringify(updated)),
+      festival: updated,
     };
   } catch (error) {
     console.error("[AdminAction] 축제 노출 상태 변경 오류:", error);
@@ -312,8 +343,8 @@ export async function runAutomatedSyncAction() {
     return {
       success: true,
       report,
-      festivals: JSON.parse(JSON.stringify(festivals)),
-      submissions: JSON.parse(JSON.stringify(submissions)),
+      festivals,
+      submissions,
     };
   } catch (error) {
     console.error("[AdminAction] 자동 수집 및 자율 검증 오류:", error);

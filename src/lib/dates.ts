@@ -131,6 +131,20 @@ export function formatKoreaDate(value: Date | string, style: "dot" | "korean" = 
   return `${year}.${mm}.${dd}`;
 }
 
+export function formatKoreaDateRange(
+  startValue: Date | string,
+  endValue: Date | string,
+  style: "dot" | "korean" = "dot",
+): string {
+  const startText = formatKoreaDate(startValue, style);
+  const endText = formatKoreaDate(endValue, style);
+  if (!startText) return endText;
+  if (!endText || startText === endText) {
+    return `${startText} (당일)`;
+  }
+  return `${startText} - ${endText}`;
+}
+
 /**
  * 개최 월(1~12) 필터가 연말·연초 경계(예: 2025년 겨울, 2026년, 2027년 겨울·봄)에서도
  * 누락 없이 동작하도록 기준 연도 전후 3개 연도의 KST 월간 범위를 반환합니다.

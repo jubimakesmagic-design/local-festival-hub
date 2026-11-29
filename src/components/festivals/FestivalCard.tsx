@@ -1,6 +1,5 @@
 // src/components/festivals/FestivalCard.tsx
 import Link from "next/link";
-import Image from "next/image";
 import type React from "react";
 import {
   ArrowRight,
@@ -17,8 +16,9 @@ import {
   PawPrint,
 } from "lucide-react";
 import { FestivalStatusBadge } from "./FestivalStatusBadge";
+import { FestivalImage } from "./FestivalImage";
 import { isLikelyStockImage, normalizeUrl } from "@/lib/collectors/quality";
-import { formatKoreaDate } from "@/lib/dates";
+import { formatKoreaDateRange } from "@/lib/dates";
 
 export interface FestivalCardProps {
   festival: {
@@ -36,7 +36,6 @@ export interface FestivalCardProps {
     hasShuttle: boolean;
     isPetFriendly: boolean;
     isChildFriendly: boolean;
-    congestionStatus: string;
     trustScore: number;
     views: number;
     status: string;
@@ -86,14 +85,18 @@ export function FestivalCard({ festival, distanceKm }: FestivalCardProps) {
     <article className="group flex h-full flex-col overflow-hidden rounded-lg border border-border bg-card shadow-sm transition hover:-translate-y-0.5 hover:border-primary/35 hover:shadow-md">
       {hasRealPoster && (
         <div className="relative aspect-[16/10] w-full overflow-hidden bg-muted">
-          <Image
+          <FestivalImage
             src={festival.imageUrl!}
             alt={festival.name}
             width={640}
             height={480}
             sizes="(min-width: 1280px) 28vw, (min-width: 768px) 45vw, 92vw"
-            unoptimized
             className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
+            fallback={
+              <div className="flex h-full w-full items-center justify-center bg-secondary/70 px-4 text-center text-xs font-medium text-muted-foreground">
+                {festival.region} · {formattedCategory}
+              </div>
+            }
           />
 
           {festival.trustScore >= 80 && (
@@ -176,9 +179,7 @@ export function FestivalCard({ festival, distanceKm }: FestivalCardProps) {
         <div className="flex flex-col gap-2 border-t border-border pt-3 text-sm font-medium text-muted-foreground sm:flex-row sm:items-center sm:justify-between sm:gap-3">
           <span className="flex min-w-0 items-center gap-1 leading-snug">
             <Calendar size={16} className="shrink-0" />
-            <span>
-              {formatKoreaDate(festival.startDate, "dot")} - {formatKoreaDate(festival.endDate, "dot")}
-            </span>
+            <span>{formatKoreaDateRange(festival.startDate, festival.endDate, "dot")}</span>
           </span>
           <span className="flex shrink-0 items-center gap-1" title="조회수">
             <Eye size={15} className="shrink-0" />

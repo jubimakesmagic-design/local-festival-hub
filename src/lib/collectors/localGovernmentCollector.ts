@@ -1,5 +1,5 @@
 // lib/collectors/localGovernmentCollector.ts
-import { FestivalCollector, CollectedFestival, CollectParams } from "./types";
+import { FestivalCollector, CollectedFestival, CollectParams, CollectorRunResult } from "./types";
 import { normalizeCollectedFestival } from "./quality";
 import { getFestivalNow, getKoreaYearMonthDay, parseKoreaDateInput } from "@/lib/dates";
 import { resolveKoreaCoordinates } from "@/lib/korea-coords";
@@ -21,11 +21,51 @@ interface GeminiFestivalResponse {
   sourceUrl: string;
 }
 
+function buildSeasonalGovQueries(year: number, month: number): string[] {
+  const nextYear = year + 1;
+  if (month >= 3 && month <= 5) {
+    return [
+      `${year} 지자체 봄꽃 축제 공식 일정`,
+      `${year} 시청 군청 벚꽃 철쭉 축제 공지`,
+      `${year} 문화재단 축제 보도자료`,
+      `${year} 지역 특산물 축제 일정`,
+    ];
+  }
+  if (month >= 6 && month <= 8) {
+    return [
+      `${year} 지자체 여름 축제 공식 일정`,
+      `${year} 시청 군청 물축제 바다축제 공지`,
+      `${year} 문화재단 여름 문화행사 보도자료`,
+      `${year} 지역 야시장 음악축제 일정`,
+    ];
+  }
+  if (month >= 9 && month <= 10) {
+    return [
+      `${year} 지자체 가을 축제 공식 일정`,
+      `${year} 시청 군청 단풍 억새 먹거리 축제`,
+      `${year} 문화재단 가을 축제 보도자료`,
+      `${year} 지역 문화제 행사 일정`,
+    ];
+  }
+  const winterTargetYear = month >= 11 ? nextYear : year;
+  return [
+    `${year} 지자체 축제 공식 일정`,
+    `${winterTargetYear} 겨울 축제 시청 군청 공지`,
+    `${year} 문화재단 축제 보도자료`,
+    `${winterTargetYear} 해맞이 눈꽃 축제 일정`,
+  ];
+}
+
 export class LocalGovernmentCollector implements FestivalCollector {
   sourceName = "지자체 소식 및 고시공고";
   sourceType = "LOCAL_GOV" as const;
 
   async collect(params: CollectParams): Promise<CollectedFestival[]> {
+    const result = await this.collectWithStatus(params);
+    return result.items;
+  }
+
+  async collectWithStatus(params: CollectParams): Promise<CollectorRunResult> {
     console.log(`[LocalGovernmentCollector] 데이터 수집 시작 (조건: ${JSON.stringify(params)})`);
 
     const geminiKey = process.env.GEMINI_API_KEY?.trim();
@@ -34,45 +74,53 @@ export class LocalGovernmentCollector implements FestivalCollector {
       console.warn(
         "[LocalGovernmentCollector] GEMINI_API_KEY 미설정으로 내장 지자체 축제 데이터셋으로 폴백합니다.",
       );
-      return this.getMockFallbackData(params);
+      return {
+        items: this.getMockFallbackData(params),
+        mode: "fallback",
+        notice: "GEMINI_API_KEY 미설정으로 내장 검증 데이터셋 사용",
+      };
     }
 
-    try {
-      const { year, isoDate } = getKoreaYearMonthDay(getFestivalNow());
-      const nextYear = year + 1;
+    const { year, month, isoDate } = getKoreaYearMonthDay(getFestivalNow());
+    const queries = buildSeasonalGovQueries(year, month);
 
-      const queries = [
-        `${year} 지자체 축제 공식 일정`,
-        `${nextYear} 겨울 축제 시청 군청 공지`,
-        `${year} 문화재단 축제 보도자료`,
-        `${nextYear} 해맞이 눈꽃 축제 일정`,
-      ];
+    const feedResults = await Promise.allSettled(
+      queries.map(async (query) => {
+        const rssUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(query)}&hl=ko&gl=KR&ceid=KR:ko`;
+        const response = await fetch(rssUrl, {
+          method: "GET",
+          signal: AbortSignal.timeout(5000),
+        });
 
-      const feeds = await Promise.all(
-        queries.map(async (query) => {
-          const rssUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(query)}&hl=ko&gl=KR&ceid=KR:ko`;
-          const response = await fetch(rssUrl, {
-            method: "GET",
-            signal: AbortSignal.timeout(5000),
-          });
+        if (!response.ok) {
+          throw new Error(`지자체 RSS 요청 실패: ${response.status}`);
+        }
 
-          if (!response.ok) {
-            throw new Error(`지자체 RSS 요청 실패: ${response.status}`);
-          }
+        return response.text();
+      }),
+    );
 
-          return response.text();
-        }),
-      );
+    const fulfilledFeeds = feedResults
+      .filter((r): r is PromiseFulfilledResult<string> => r.status === "fulfilled")
+      .map((r) => r.value);
 
-      const items = feeds.flatMap((xmlText) => this.extractRssItems(xmlText));
-      if (items.length === 0) {
-        return this.getMockFallbackData(params);
-      }
+    if (fulfilledFeeds.length === 0) {
+      throw new Error("지자체 RSS 피드 요청이 모두 실패했습니다.");
+    }
 
-      const model = process.env.GEMINI_MODEL?.trim() || "gemini-2.5-flash";
-      const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+    const items = fulfilledFeeds.flatMap((xmlText) => this.extractRssItems(xmlText)).slice(0, 24);
+    if (items.length === 0) {
+      return {
+        items: [],
+        mode: "live",
+        notice: "수집된 지자체 RSS 항목 0건",
+      };
+    }
 
-      const prompt = `당신은 대한민국 전국 지자체(시청, 군청, 구청)의 고시공고 및 공식 보도자료를 분석하여 축제 정보를 정제하는 행정 데이터 전문가입니다.
+    const model = process.env.GEMINI_MODEL?.trim() || "gemini-2.5-flash";
+    const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+
+    const prompt = `당신은 대한민국 전국 지자체(시청, 군청, 구청)의 고시공고 및 공식 보도자료를 분석하여 축제 정보를 정제하는 행정 데이터 전문가입니다.
 오늘 기준일은 ${isoDate} 입니다.
 다음 지자체 소식 목록을 읽고, 실제 개최 예정이거나 진행 중인 "공식 축제, 공공 문화 행사, 지자체 주관 장터·야시장"을 식별해 JSON으로 변환하세요.
 
@@ -86,108 +134,107 @@ export class LocalGovernmentCollector implements FestivalCollector {
 ${items.join("\n\n")}
 `;
 
-      const requestBody = {
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: {
-          responseMimeType: "application/json",
-          responseSchema: {
-            type: "OBJECT",
-            properties: {
-              festivals: {
-                type: "ARRAY",
-                items: {
-                  type: "OBJECT",
-                  properties: {
-                    name: { type: "STRING", description: "축제 또는 행사 공식 명칭" },
-                    description: { type: "STRING", description: "행사 취지 및 주요 프로그램 요약" },
-                    region: { type: "STRING", description: "개최 지자체명 (예: '경기 파주시', '충남 논산시')" },
-                    address: { type: "STRING", description: "구체적 장소명 또는 도로명 주소" },
-                    startDate: { type: "STRING", description: "시작일 (YYYY-MM-DD)" },
-                    endDate: { type: "STRING", description: "종료일 (YYYY-MM-DD)" },
-                    category: {
-                      type: "STRING",
-                      enum: ["FOOD", "CULTURE", "ART", "MUSIC", "NATURE", "OTHER"],
-                    },
-                    officialUrl: { type: "STRING", description: "지자체 관광 포털 또는 축제 공식 홈페이지 URL" },
-                    imageUrl: { type: "STRING", description: "공식 축제 포스터 실물 이미지 URL (없으면 생략)" },
-                    hasParking: { type: "BOOLEAN" },
-                    hasShuttle: { type: "BOOLEAN" },
-                    isPetFriendly: { type: "BOOLEAN" },
-                    isChildFriendly: { type: "BOOLEAN" },
-                    sourceUrl: { type: "STRING", description: "출처 공고문/보도자료 URL" },
+    const requestBody = {
+      contents: [{ parts: [{ text: prompt }] }],
+      generationConfig: {
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: "OBJECT",
+          properties: {
+            festivals: {
+              type: "ARRAY",
+              items: {
+                type: "OBJECT",
+                properties: {
+                  name: { type: "STRING", description: "축제 또는 행사 공식 명칭" },
+                  description: { type: "STRING", description: "행사 취지 및 주요 프로그램 요약" },
+                  region: { type: "STRING", description: "개최 지자체명 (예: '경기 파주시', '충남 논산시')" },
+                  address: { type: "STRING", description: "구체적 장소명 또는 도로명 주소" },
+                  startDate: { type: "STRING", description: "시작일 (YYYY-MM-DD)" },
+                  endDate: { type: "STRING", description: "종료일 (YYYY-MM-DD)" },
+                  category: {
+                    type: "STRING",
+                    enum: ["FOOD", "CULTURE", "ART", "MUSIC", "NATURE", "OTHER"],
                   },
-                  required: ["name", "region", "startDate", "endDate", "category", "sourceUrl"],
+                  officialUrl: { type: "STRING", description: "지자체 관광 포털 또는 축제 공식 홈페이지 URL" },
+                  imageUrl: { type: "STRING", description: "공식 축제 포스터 실물 이미지 URL (없으면 생략)" },
+                  hasParking: { type: "BOOLEAN" },
+                  hasShuttle: { type: "BOOLEAN" },
+                  isPetFriendly: { type: "BOOLEAN" },
+                  isChildFriendly: { type: "BOOLEAN" },
+                  sourceUrl: { type: "STRING", description: "출처 공고문/보도자료 URL" },
                 },
+                required: ["name", "region", "startDate", "endDate", "category", "sourceUrl"],
               },
             },
           },
         },
-      };
+      },
+    };
 
-      const geminiResponse = await fetch(geminiUrl, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-goog-api-key": geminiKey,
-        },
-        body: JSON.stringify(requestBody),
-        signal: AbortSignal.timeout(10000),
-      });
+    const geminiResponse = await fetch(geminiUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": geminiKey,
+      },
+      body: JSON.stringify(requestBody),
+      signal: AbortSignal.timeout(20000),
+    });
 
-      if (!geminiResponse.ok) {
-        throw new Error(`Gemini API 통신 실패: ${geminiResponse.status}`);
-      }
+    if (!geminiResponse.ok) {
+      throw new Error(`Gemini API 통신 실패: ${geminiResponse.status}`);
+    }
 
-      const geminiResult = await geminiResponse.json();
-      const rawTextJson = geminiResult.candidates?.[0]?.content?.parts?.[0]?.text;
-      if (!rawTextJson) {
-        throw new Error("Gemini API가 빈 응답을 반환했습니다.");
-      }
+    const geminiResult = await geminiResponse.json();
+    const rawTextJson = geminiResult.candidates?.[0]?.content?.parts?.[0]?.text;
+    if (!rawTextJson) {
+      throw new Error("Gemini API가 빈 응답을 반환했습니다.");
+    }
 
-      const parsedData = JSON.parse(rawTextJson);
-      const parsedList: GeminiFestivalResponse[] = parsedData.festivals || [];
+    const parsedData = JSON.parse(rawTextJson);
+    const parsedList: GeminiFestivalResponse[] = parsedData.festivals || [];
 
-      const result: CollectedFestival[] = parsedList
-        .flatMap((item: GeminiFestivalResponse) => {
-          const startDate = parseKoreaDateInput(item.startDate, false);
-          const endDate = parseKoreaDateInput(item.endDate || item.startDate, true);
-          if (!startDate || !endDate) return [];
+    const result: CollectedFestival[] = parsedList
+      .flatMap((item: GeminiFestivalResponse) => {
+        const startDate = parseKoreaDateInput(item.startDate, false);
+        const endDate = parseKoreaDateInput(item.endDate || item.startDate, true);
+        if (!startDate || !endDate) return [];
 
-          const coords = resolveKoreaCoordinates(item.region, item.address);
+        const coords = resolveKoreaCoordinates(item.region, item.address);
 
-          return {
-            name: item.name,
-            description:
-              item.description ||
-              `${item.name}는 ${item.region} 지자체가 주관·후원하는 공식 지역 축제입니다.`,
-            region: item.region,
-            address: item.address || undefined,
-            latitude: coords?.latitude,
-            longitude: coords?.longitude,
-            startDate,
-            endDate,
-            category: item.category,
-            officialUrl: item.officialUrl || undefined,
-            imageUrl: item.imageUrl || undefined,
-            hasParking: !!item.hasParking,
-            hasShuttle: !!item.hasShuttle,
-            isPetFriendly: !!item.isPetFriendly,
-            isChildFriendly: !!item.isChildFriendly,
-            sourceName: this.sourceName,
-            sourceUrl: item.sourceUrl,
-          };
-        })
-        .map(normalizeCollectedFestival);
+        return {
+          name: item.name,
+          description:
+            item.description ||
+            `${item.name}는 ${item.region} 지자체가 주관·후원하는 공식 지역 축제입니다.`,
+          region: item.region,
+          address: item.address || undefined,
+          latitude: coords?.latitude,
+          longitude: coords?.longitude,
+          startDate,
+          endDate,
+          category: item.category,
+          officialUrl: item.officialUrl || undefined,
+          imageUrl: item.imageUrl || undefined,
+          hasParking: !!item.hasParking,
+          hasShuttle: !!item.hasShuttle,
+          isPetFriendly: !!item.isPetFriendly,
+          isChildFriendly: !!item.isChildFriendly,
+          sourceName: this.sourceName,
+          sourceUrl: item.sourceUrl,
+        };
+      })
+      .map(normalizeCollectedFestival);
 
-      return result.filter((item) => {
-        if (params.region && !item.region.includes(params.region)) return false;
+    return {
+      items: result.filter((item) => {
+        if (params.region && !item.region.startsWith(params.region)) return false;
         if (params.category && item.category !== params.category) return false;
         return true;
-      });
-    } catch (e) {
-      console.error("[LocalGovernmentCollector] 실시간 수집 오류 (폴백 전환):", e);
-      return this.getMockFallbackData(params);
-    }
+      }),
+      mode: "live",
+    };
   }
 
   private extractRssItems(xmlText: string): string[] {
@@ -211,7 +258,7 @@ ${items.join("\n\n")}
       items.push(
         `공고/보도 제목: ${cleanTitle}\n출처 링크: ${link}\n발행일: ${pubDate}\n내용 요약: ${cleanDesc}\n---`,
       );
-      if (items.length >= 12) break;
+      if (items.length >= 8) break;
     }
     return items;
   }
@@ -298,7 +345,7 @@ ${items.join("\n\n")}
         });
       })
       .filter((item) => {
-        if (params.region && !item.region.includes(params.region)) return false;
+        if (params.region && !item.region.startsWith(params.region)) return false;
         if (params.category && item.category !== params.category) return false;
         return true;
       });

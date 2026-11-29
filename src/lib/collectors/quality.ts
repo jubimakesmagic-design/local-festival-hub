@@ -7,9 +7,9 @@ const GENERIC_STOCK_IMAGE_HOSTS = [
   "cdn.pixabay.com",
 ];
 
+// 과거 목업 데이터에서 유래한 명백한 가짜 URL 패턴만 차단합니다.
+// 국내 언론사/지자체 CMS에서 널리 쓰이는 idxno=..., id=... 쿼리 파라미터는 정상 URL이므로 차단하지 않습니다.
 const FAKE_URL_PATTERNS = [
-  /idxno=20\d{6,}/i,
-  /[?&]id=20\d{6,}/i,
   /cotid=(bof|wdjfest|mud|butterfly|ceramic)_20\d{2}/i,
   /\/multi\/public\/notify\/view/i,
   /jejurelease/i,
@@ -18,24 +18,27 @@ const FAKE_URL_PATTERNS = [
 const FESTIVAL_IMAGE_FALLBACKS: Array<{ pattern: RegExp; imageUrl: string }> = [];
 
 const PROVINCE_ALIASES: Array<[RegExp, string]> = [
-  [/^서울(특별시)?$/, "서울"],
-  [/^부산(광역시)?$/, "부산"],
-  [/^대구(광역시)?$/, "대구"],
-  [/^인천(광역시)?$/, "인천"],
-  [/^광주(광역시)?$/, "광주"],
-  [/^대전(광역시)?$/, "대전"],
-  [/^울산(광역시)?$/, "울산"],
-  [/^세종(특별자치시|시)?$/, "세종"],
-  [/^경기도$/, "경기"],
-  [/^강원(도|특별자치도)?$/, "강원"],
-  [/^충청북도$/, "충북"],
-  [/^충청남도$/, "충남"],
-  [/^전라북도|^전북특별자치도$/, "전북"],
-  [/^전라남도$/, "전남"],
-  [/^경상북도$/, "경북"],
-  [/^경상남도$/, "경남"],
-  [/^제주(도|특별자치도)?$/, "제주"],
+  [/^서울(특별시|시)?$/, "서울"],
+  [/^부산(광역시|시)?$/, "부산"],
+  [/^대구(광역시|시)?$/, "대구"],
+  [/^인천(광역시|시)?$/, "인천"],
+  [/^광주(광역시|시)?$/, "광주"],
+  [/^대전(광역시|시)?$/, "대전"],
+  [/^울산(광역시|시)?$/, "울산"],
+  [/^세종(특별자치시|자치시|시)?$/, "세종"],
+  [/^경기도?$/, "경기"],
+  [/^강원(특별자치도|자치도|도)?$/, "강원"],
+  [/^충청북도$|^충북$/, "충북"],
+  [/^충청남도$|^충남$/, "충남"],
+  [/^전라북도$|^전북(특별자치도|자치도)?$/, "전북"],
+  [/^전라남도$|^전남$/, "전남"],
+  [/^경상북도$|^경북$/, "경북"],
+  [/^경상남도$|^경남$/, "경남"],
+  [/^제주(특별자치도|자치도|도)?$/, "제주"],
 ];
+
+const DISTRICT_SUFFIX_RE = /[시군구]$/;
+const STREET_OR_LOCALITY_SUFFIX_RE = /(?:대로|로|길|동|읍|면|리|가)$/;
 
 function decodeHtmlEntities(value: string) {
   return value
@@ -56,6 +59,22 @@ export function stripHtml(value?: string | null): string | undefined {
     .trim();
 
   return stripped || undefined;
+}
+
+export function parsePositiveIntId(raw: string | number | null | undefined): number | null {
+  if (typeof raw === "number") {
+    return Number.isSafeInteger(raw) && raw >= 1 && raw <= 2_147_483_647 ? raw : null;
+  }
+  if (typeof raw !== "string") return null;
+
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+
+  const parsed = Number(trimmed);
+  if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > 2_147_483_647) {
+    return null;
+  }
+  return parsed;
 }
 
 export function normalizeUrl(url?: string | null): string | undefined {
@@ -83,6 +102,27 @@ export function normalizeUrl(url?: string | null): string | undefined {
 
 export function isUsableUrl(url?: string | null): url is string {
   return !!normalizeUrl(url);
+}
+
+/**
+ * 단순 포털 메인이 아닌 특정 축제/공지 상세 페이지 또는 공식 행사 전용 도메인 URL인지 판별합니다.
+ */
+export function isSpecificSourceUrl(url?: string | null): boolean {
+  const normalized = normalizeUrl(url);
+  if (!normalized) return false;
+
+  try {
+    const parsed = new URL(normalized);
+    const pathname = parsed.pathname.replace(/\/+$/, "");
+
+    if (parsed.hostname === "korean.visitkorea.or.kr" && pathname === "/main/fes_main.do") {
+      return false;
+    }
+
+    return pathname.length > 1 || parsed.searchParams.size > 0;
+  } catch {
+    return false;
+  }
 }
 
 export function isLikelyStockImage(url?: string | null): boolean {
@@ -124,15 +164,37 @@ export function normalizeRegion(region?: string | null): string {
 
   const parts = value.split(" ");
   const province = parts[0];
-  const district = parts[1];
   const normalizedProvince =
     PROVINCE_ALIASES.find(([pattern]) => pattern.test(province))?.[1] || province;
 
-  if (!district || normalizedProvince === district) {
+  // 세종특별자치시는 단층제 자치단체이므로 도로명/동 이름이 시군구로 붙지 않도록 단일 표기합니다.
+  if (normalizedProvince === "세종") {
+    return "세종";
+  }
+
+  const candidateDistrict = parts[1];
+  if (!candidateDistrict || normalizedProvince === candidateDistrict) {
     return normalizedProvince;
   }
 
-  return `${normalizedProvince} ${district}`;
+  if (DISTRICT_SUFFIX_RE.test(candidateDistrict)) {
+    return `${normalizedProvince} ${candidateDistrict}`;
+  }
+
+  // 전체 도로명/지번 주소에서 두 번째 토큰이 시/군/구가 아닐 경우 뒤 토큰에서 시/군/구를 탐색합니다.
+  if (parts.length > 2) {
+    const matchedDistrict = parts.slice(1).find((token) => DISTRICT_SUFFIX_RE.test(token));
+    if (matchedDistrict) {
+      return `${normalizedProvince} ${matchedDistrict}`;
+    }
+    return normalizedProvince;
+  }
+
+  if (STREET_OR_LOCALITY_SUFFIX_RE.test(candidateDistrict)) {
+    return normalizedProvince;
+  }
+
+  return `${normalizedProvince} ${candidateDistrict}`;
 }
 
 export function normalizeCollectedFestival(item: CollectedFestival): CollectedFestival {

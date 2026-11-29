@@ -1,7 +1,7 @@
 // src/app/festivals/[id]/page.tsx
+import { cache } from "react";
 import type { Metadata } from "next";
 import Link from "next/link";
-import Image from "next/image";
 import { notFound } from "next/navigation";
 import {
   ArrowLeft,
@@ -19,12 +19,20 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { db, isDatabaseWritable } from "@/lib/db";
+import { isAdminAuthenticated } from "@/lib/admin-auth";
 import { FestivalStatusBadge } from "@/components/festivals/FestivalStatusBadge";
 import { FestivalMapPlaceholder } from "@/components/festivals/FestivalMapPlaceholder";
+import { FestivalViewTracker } from "@/components/festivals/FestivalViewTracker";
+import { FestivalImage } from "@/components/festivals/FestivalImage";
 import { Badge } from "@/components/ui/Badge";
-import { isLikelyStockImage, normalizeUrl } from "@/lib/collectors/quality";
-import { formatKoreaDate } from "@/lib/dates";
-import { resolveKoreaCoordinates } from "@/lib/korea-coords";
+import {
+  isLikelyStockImage,
+  isSpecificSourceUrl,
+  normalizeUrl,
+  parsePositiveIntId,
+} from "@/lib/collectors/quality";
+import { formatKoreaDateRange } from "@/lib/dates";
+import { isValidKoreaCoordinate, resolveKoreaCoordinates } from "@/lib/korea-coords";
 
 export interface PageProps {
   params: Promise<{ id: string }>;
@@ -39,62 +47,77 @@ const CATEGORY_LABELS: Record<string, string> = {
   OTHER: "기타 행사",
 };
 
-export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
-  const { id } = await params;
-  const festivalId = Number(id);
-  if (Number.isNaN(festivalId)) {
-    return { title: "축제를 찾을 수 없습니다" };
-  }
-
-  const festival = await db.festival.findUnique({
-    where: { id: festivalId },
-    select: { name: true, region: true, description: true, status: true },
-  });
-
-  if (!festival || festival.status === "REJECTED") {
-    return { title: "축제를 찾을 수 없습니다" };
-  }
-
-  return {
-    title: `${festival.name} (${festival.region})`,
-    description:
-      festival.description ||
-      `${festival.region}에서 열리는 ${festival.name}의 일정, 위치, 프로그램, 출처 정보를 확인하세요.`,
-  };
-}
-
-export default async function FestivalDetailPage({ params }: PageProps) {
-  const resolvedParams = await params;
-  const festivalId = Number(resolvedParams.id);
-
-  if (Number.isNaN(festivalId)) {
-    notFound();
-  }
-
-  const festival = await db.festival.findUnique({
+const getFestivalById = cache(async (festivalId: number) => {
+  return db.festival.findUnique({
     where: { id: festivalId },
     include: {
       sources: true,
       programs: true,
     },
   });
+});
 
-  if (!festival || festival.status === "REJECTED") {
+export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
+  const { id } = await params;
+  const festivalId = parsePositiveIntId(id);
+  if (!festivalId) {
+    return { title: "축제를 찾을 수 없습니다" };
+  }
+
+  const festival = await getFestivalById(festivalId);
+  if (!festival) {
+    return { title: "축제를 찾을 수 없습니다" };
+  }
+
+  if (festival.status !== "VERIFIED") {
+    const isAdmin = await isAdminAuthenticated();
+    if (!isAdmin) {
+      return { title: "축제를 찾을 수 없습니다" };
+    }
+    return {
+      title: `[관리자 미리보기] ${festival.name} (${festival.region})`,
+      robots: { index: false, follow: false },
+    };
+  }
+
+  const description =
+    festival.description ||
+    `${festival.region}에서 열리는 ${festival.name}의 일정, 위치, 프로그램, 출처 정보를 확인하세요.`;
+
+  return {
+    title: `${festival.name} (${festival.region})`,
+    description,
+    openGraph: {
+      title: `${festival.name} (${festival.region}) | 동네축제`,
+      description,
+      type: "article",
+      locale: "ko_KR",
+    },
+  };
+}
+
+export default async function FestivalDetailPage({ params }: PageProps) {
+  const resolvedParams = await params;
+  const festivalId = parsePositiveIntId(resolvedParams.id);
+
+  if (!festivalId) {
     notFound();
   }
 
-  if (isDatabaseWritable()) {
-    try {
-      await db.festival.update({
-        where: { id: festivalId },
-        data: { views: { increment: 1 } },
-      });
-      festival.views += 1;
-    } catch {
-      // 동시 잠금 또는 일시적 읽기 전용 전환 시에도 상세 조회는 정상 제공
+  const festival = await getFestivalById(festivalId);
+
+  if (!festival) {
+    notFound();
+  }
+
+  if (festival.status !== "VERIFIED") {
+    const isAdmin = await isAdminAuthenticated();
+    if (!isAdmin) {
+      notFound();
     }
   }
 
+  const writable = isDatabaseWritable();
   const formattedCategory = CATEGORY_LABELS[festival.category] || festival.category;
 
   const getTrustScoreDetails = (score: number) => {
@@ -126,14 +149,23 @@ export default async function FestivalDetailPage({ params }: PageProps) {
     .map((src) => ({ ...src, safeUrl: normalizeUrl(src.url) }))
     .filter((src): src is typeof src & { safeUrl: string } => Boolean(src.safeUrl));
 
-  const preferredSource =
-    validSources.find((s) => s.type === "LOCAL_GOV" || s.type === "VISIT_KOREA") || validSources[0];
-  const targetUrl = preferredSource?.safeUrl || normalizeUrl(festival.officialUrl);
+  const safeOfficialUrl = normalizeUrl(festival.officialUrl);
+  const specificOfficialSource = validSources.find(
+    (s) => (s.type === "LOCAL_GOV" || s.type === "VISIT_KOREA") && isSpecificSourceUrl(s.safeUrl),
+  );
+  const preferredOfficialSource = validSources.find(
+    (s) => s.type === "LOCAL_GOV" || s.type === "VISIT_KOREA",
+  );
+  const targetUrl =
+    specificOfficialSource?.safeUrl ||
+    safeOfficialUrl ||
+    preferredOfficialSource?.safeUrl ||
+    validSources[0]?.safeUrl;
 
-  const fallbackCoords =
-    festival.latitude != null && festival.longitude != null
-      ? { latitude: festival.latitude, longitude: festival.longitude }
-      : resolveKoreaCoordinates(festival.region, festival.address);
+  const hasStoredCoords = isValidKoreaCoordinate(festival.latitude, festival.longitude);
+  const resolvedCoords = hasStoredCoords
+    ? { latitude: festival.latitude!, longitude: festival.longitude! }
+    : resolveKoreaCoordinates(festival.region, festival.address);
 
   const serviceOptions = [
     { flag: festival.hasParking, icon: Car, label: "주차 가능", fallback: "주차 정보 없음" },
@@ -166,30 +198,42 @@ export default async function FestivalDetailPage({ params }: PageProps) {
 
   return (
     <div className="min-h-screen bg-background pb-16">
+      <FestivalViewTracker
+        festivalId={festival.id}
+        enabled={writable && festival.status === "VERIFIED"}
+      />
+
       {festival.status === "NEEDS_REVIEW" && (
         <div className="border-b border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-center text-xs font-semibold text-amber-800 dark:text-amber-300">
-          현재 출처 추가 검토 중인 행사입니다. 공개 승인 전까지 일반 검색 목록에는 노출되지 않습니다.
+          관리자 미리보기 — 현재 출처 추가 검토 중인 행사이며 일반 검색 목록에는 노출되지 않습니다.
+        </div>
+      )}
+
+      {festival.status === "REJECTED" && (
+        <div className="border-b border-destructive/30 bg-destructive/10 px-4 py-2.5 text-center text-xs font-semibold text-destructive">
+          관리자 미리보기 — 현재 숨김 처리된 행사이며 일반 방문자에게는 표시되지 않습니다.
         </div>
       )}
 
       <section
         className={`relative overflow-hidden border-b border-border ${
-          hasRealPoster ? "min-h-[340px] md:min-h-[420px]" : `bg-gradient-to-b ${gradientClass}`
+          hasRealPoster
+            ? "min-h-[340px] bg-slate-900 md:min-h-[420px]"
+            : `bg-gradient-to-b ${gradientClass}`
         }`}
       >
         {hasRealPoster && (
           <>
-            <Image
+            <FestivalImage
               src={festival.imageUrl!}
               alt={festival.name}
               width={1600}
               height={700}
               sizes="100vw"
               priority
-              unoptimized
               className="absolute inset-0 h-full w-full object-cover"
             />
-            <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/25 to-black/20" />
+            <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/35 to-black/25" />
           </>
         )}
 
@@ -258,8 +302,7 @@ export default async function FestivalDetailPage({ params }: PageProps) {
                   <div>
                     <div className="font-medium text-muted-foreground">기간</div>
                     <div className="mt-1 font-semibold text-foreground">
-                      {formatKoreaDate(festival.startDate, "korean")} -{" "}
-                      {formatKoreaDate(festival.endDate, "korean")}
+                      {formatKoreaDateRange(festival.startDate, festival.endDate, "korean")}
                     </div>
                   </div>
                 </div>
@@ -358,8 +401,13 @@ export default async function FestivalDetailPage({ params }: PageProps) {
             <FestivalMapPlaceholder
               address={festival.address || festival.region}
               festivalName={festival.name}
-              latitude={fallbackCoords?.latitude ?? null}
-              longitude={fallbackCoords?.longitude ?? null}
+              latitude={resolvedCoords?.latitude ?? null}
+              longitude={resolvedCoords?.longitude ?? null}
+              isApproximate={!hasStoredCoords || Boolean(
+                resolvedCoords &&
+                  resolveKoreaCoordinates(festival.region, null)?.latitude === resolvedCoords.latitude &&
+                  resolveKoreaCoordinates(festival.region, null)?.longitude === resolvedCoords.longitude,
+              )}
             />
           </div>
 

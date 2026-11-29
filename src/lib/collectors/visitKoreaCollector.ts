@@ -1,5 +1,5 @@
 // lib/collectors/visitKoreaCollector.ts
-import { FestivalCollector, CollectedFestival, CollectParams } from "./types";
+import { FestivalCollector, CollectedFestival, CollectParams, CollectorRunResult } from "./types";
 import { normalizeCollectedFestival, normalizeRegion, stripHtml } from "./quality";
 import { getFestivalNow, getKoreaYearMonthDay, parseTourApiDate } from "@/lib/dates";
 import { isValidKoreaCoordinate, resolveKoreaCoordinates } from "@/lib/korea-coords";
@@ -21,6 +21,44 @@ interface TourApiItem {
   agelimit?: string;
   mapx?: string;
   mapy?: string;
+}
+
+const NEGATIVE_ONLY_RE =
+  /^(?:없음|불가|불가능|미제공|미운영|해당\s*없음|주차\s*불가|주차장\s*없음|no|none|-+)$/i;
+
+export function detectAffirmativeFeature(
+  text: string | undefined,
+  keywordPattern: RegExp,
+  negativeNearPattern: RegExp,
+): boolean {
+  if (!text) return false;
+  const sentences = text.split(/[.\n!?;]+/);
+  return sentences.some((sentence) => {
+    if (!keywordPattern.test(sentence)) return false;
+    return !negativeNearPattern.test(sentence);
+  });
+}
+
+export function detectParkingAvailability(
+  parkingField: string | undefined,
+  overview: string | undefined,
+): boolean {
+  const trimmed = parkingField?.trim();
+  if (trimmed) {
+    if (
+      NEGATIVE_ONLY_RE.test(trimmed) ||
+      /(?:주차|주차장)\s*(?:없음|불가|불가능|미제공|어렵|힘들|제한)/.test(trimmed)
+    ) {
+      return false;
+    }
+    return true;
+  }
+
+  return detectAffirmativeFeature(
+    overview,
+    /주차|parking/i,
+    /(?:주차|주차장|parking).{0,12}(?:없음|없어|불가|불가능|미제공|어렵|협소|금지|제한)/i,
+  );
 }
 
 async function mapWithConcurrency<T, R>(
@@ -48,6 +86,11 @@ export class VisitKoreaCollector implements FestivalCollector {
   sourceType = "VISIT_KOREA" as const;
 
   async collect(params: CollectParams): Promise<CollectedFestival[]> {
+    const result = await this.collectWithStatus(params);
+    return result.items;
+  }
+
+  async collectWithStatus(params: CollectParams): Promise<CollectorRunResult> {
     console.log(`[VisitKoreaCollector] 데이터 수집 시작 (조건: ${JSON.stringify(params)})`);
 
     const apiKey = process.env.VISIT_KOREA_API_KEY?.trim();
@@ -56,124 +99,151 @@ export class VisitKoreaCollector implements FestivalCollector {
       console.warn(
         "[VisitKoreaCollector] VISIT_KOREA_API_KEY 미설정으로 내장 공식 축제 데이터셋으로 폴백합니다.",
       );
-      return this.getMockFallbackData(params);
+      return {
+        items: this.getMockFallbackData(params),
+        mode: "fallback",
+        notice: "VISIT_KOREA_API_KEY 미설정으로 내장 검증 데이터셋 사용",
+      };
     }
 
+    const { compact: eventStartDate } = getKoreaYearMonthDay(getFestivalNow());
+
+    // 한국관광공사 국문 관광정보 서비스 2.0 (KorService2)
+    const baseUrl = "https://apis.data.go.kr/B551011/KorService2/searchFestival2";
+    const serviceKey = apiKey.includes("%") ? apiKey : encodeURIComponent(apiKey);
+
+    const queryParams = [
+      `serviceKey=${serviceKey}`,
+      `numOfRows=50`,
+      `pageNo=1`,
+      `MobileOS=ETC`,
+      `MobileApp=local-festival-hub`,
+      `_type=json`,
+      `eventStartDate=${eventStartDate}`,
+      `arrange=C`,
+    ].join("&");
+
+    const fullUrl = `${baseUrl}?${queryParams}`;
+    const response = await fetch(fullUrl, {
+      method: "GET",
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(7000),
+    });
+
+    if (!response.ok) {
+      throw new Error(`TourAPI HTTP 오류: ${response.status} ${response.statusText}`);
+    }
+
+    const text = await response.text();
+    let data: Record<string, unknown>;
     try {
-      const { compact: eventStartDate } = getKoreaYearMonthDay(getFestivalNow());
+      data = JSON.parse(text) as Record<string, unknown>;
+    } catch {
+      throw new Error("TourAPI가 유효한 JSON 포맷을 반환하지 않았습니다.");
+    }
 
-      // 한국관광공사 국문 관광정보 서비스 2.0 (KorService2)
-      const baseUrl = "https://apis.data.go.kr/B551011/KorService2/searchFestival2";
-      const serviceKey = apiKey.includes("%") ? apiKey : encodeURIComponent(apiKey);
+    const responseData = data as {
+      response?: {
+        header?: { resultCode?: string; resultMsg?: string };
+        body?: { items?: { item?: unknown } };
+      };
+    };
 
-      const queryParams = [
-        `serviceKey=${serviceKey}`,
-        `numOfRows=50`,
-        `pageNo=1`,
-        `MobileOS=ETC`,
-        `MobileApp=local-festival-hub`,
-        `_type=json`,
-        `eventStartDate=${eventStartDate}`,
-        `arrange=C`,
-      ].join("&");
-
-      const fullUrl = `${baseUrl}?${queryParams}`;
-      const response = await fetch(fullUrl, {
-        method: "GET",
-        headers: { Accept: "application/json" },
-        signal: AbortSignal.timeout(7000),
-      });
-
-      if (!response.ok) {
-        throw new Error(`HTTP 에러 발생: ${response.status} ${response.statusText}`);
-      }
-
-      const text = await response.text();
-      let data: Record<string, unknown>;
-      try {
-        data = JSON.parse(text) as Record<string, unknown>;
-      } catch {
-        throw new Error("TourAPI가 유효한 JSON 포맷을 반환하지 않았습니다.");
-      }
-
-      const responseData = data as { response?: { body?: { items?: { item?: unknown } } } };
-      const items = responseData?.response?.body?.items?.item;
-      if (!items) {
-        console.log("[VisitKoreaCollector] API 응답 항목이 없어 폴백 데이터를 반환합니다.");
-        return this.getMockFallbackData(params);
-      }
-
-      const rawList = Array.isArray(items) ? items : [items];
-
-      const festivals = await mapWithConcurrency(
-        rawList,
-        5,
-        async (rawItem: unknown): Promise<CollectedFestival | null> => {
-          const item = rawItem as TourApiItem;
-          const title = item.title || "이름 없는 축제";
-          const addr = item.addr1 || "";
-          const contentId = item.contentid || "";
-          const contentTypeId = item.contenttypeid || "15";
-          const tel = item.tel || "";
-
-          const startDate = parseTourApiDate(item.eventstartdate, false);
-          const endDate = parseTourApiDate(item.eventenddate || item.eventstartdate, true);
-          if (!startDate || !endDate) {
-            return null;
-          }
-
-          const detail = contentId
-            ? await this.fetchDetails(contentId, contentTypeId, serviceKey)
-            : {};
-          const image = item.firstimage || item.firstimage2;
-          const category = this.determineCategory(title);
-          const region = normalizeRegion(addr);
-
-          const rawLat = item.mapy ? Number(item.mapy) : NaN;
-          const rawLng = item.mapx ? Number(item.mapx) : NaN;
-          const coords = isValidKoreaCoordinate(rawLat, rawLng)
-            ? { latitude: rawLat, longitude: rawLng }
-            : resolveKoreaCoordinates(region, addr);
-
-          const isAdultOnly =
-            /맥주|치맥|주류|와인|디제이|\bdj\b|워터밤|성인/i.test(title) ||
-            /19세|성인/.test(detail.agelimit || "");
-
-          return normalizeCollectedFestival({
-            name: title,
-            description:
-              detail.overview ||
-              `${title}는 ${region}에서 열리는 지역 행사입니다. ${addr ? `행사 장소는 '${addr}'이며 ` : ""}${tel ? `문의처는 ${tel}입니다. ` : ""}방문 전 공식 안내와 운영 일정을 확인해 주세요.`,
-            region,
-            address: addr || undefined,
-            latitude: coords?.latitude,
-            longitude: coords?.longitude,
-            startDate,
-            endDate,
-            category,
-            officialUrl: detail.homepage,
-            imageUrl: image,
-            hasParking: !!detail.parking || /주차|parking/i.test(detail.overview || ""),
-            hasShuttle: /셔틀/.test(detail.overview || ""),
-            isPetFriendly: /반려견|반려동물|펫/.test(detail.overview || ""),
-            isChildFriendly: !isAdultOnly,
-            sourceName: this.sourceName,
-            sourceUrl: detail.homepage || "https://korean.visitkorea.or.kr/main/fes_main.do",
-          });
-        },
+    const resultCode = responseData?.response?.header?.resultCode;
+    if (resultCode && resultCode !== "0000") {
+      throw new Error(
+        `TourAPI 응답 오류 (${resultCode}): ${responseData?.response?.header?.resultMsg || "알 수 없는 오류"}`,
       );
+    }
 
-      return festivals
+    const items = responseData?.response?.body?.items?.item;
+    if (!items) {
+      return {
+        items: [],
+        mode: "live",
+        notice: "TourAPI 조회 결과 해당 기간 축제 0건",
+      };
+    }
+
+    const rawList = Array.isArray(items) ? items : [items];
+
+    const festivals = await mapWithConcurrency(
+      rawList,
+      5,
+      async (rawItem: unknown): Promise<CollectedFestival | null> => {
+        const item = rawItem as TourApiItem;
+        const title = item.title || "이름 없는 축제";
+        const addr = item.addr1 || "";
+        const contentId = item.contentid || "";
+        const contentTypeId = item.contenttypeid || "15";
+        const tel = item.tel || "";
+
+        const startDate = parseTourApiDate(item.eventstartdate, false);
+        const endDate = parseTourApiDate(item.eventenddate || item.eventstartdate, true);
+        if (!startDate || !endDate) {
+          return null;
+        }
+
+        const detail = contentId
+          ? await this.fetchDetails(contentId, contentTypeId, serviceKey)
+          : {};
+        const rawImage = item.firstimage || item.firstimage2;
+        const image = rawImage?.replace(/^http:\/\/tong\.visitkorea\.or\.kr\//i, "https://tong.visitkorea.or.kr/");
+        const category = this.determineCategory(title);
+        const region = normalizeRegion(addr);
+
+        const rawLat = item.mapy ? Number(item.mapy) : NaN;
+        const rawLng = item.mapx ? Number(item.mapx) : NaN;
+        const coords = isValidKoreaCoordinate(rawLat, rawLng)
+          ? { latitude: rawLat, longitude: rawLng }
+          : resolveKoreaCoordinates(region, addr);
+
+        const isAdultOnly =
+          /맥주|치맥|주류|와인|디제이|\bdj\b|워터밤|성인/i.test(title) ||
+          /19세|성인/.test(detail.agelimit || "");
+
+        return normalizeCollectedFestival({
+          name: title,
+          description:
+            detail.overview ||
+            `${title}는 ${region}에서 열리는 지역 행사입니다. ${addr ? `행사 장소는 '${addr}'이며 ` : ""}${tel ? `문의처는 ${tel}입니다. ` : ""}방문 전 공식 안내와 운영 일정을 확인해 주세요.`,
+          region,
+          address: addr || undefined,
+          latitude: coords?.latitude,
+          longitude: coords?.longitude,
+          startDate,
+          endDate,
+          category,
+          officialUrl: detail.homepage,
+          imageUrl: image,
+          hasParking: detectParkingAvailability(detail.parking, detail.overview),
+          hasShuttle: detectAffirmativeFeature(
+            detail.overview,
+            /셔틀/,
+            /셔틀.{0,12}(?:없음|없어|미운영|운영\s*안|불가|중단)/,
+          ),
+          isPetFriendly: detectAffirmativeFeature(
+            detail.overview,
+            /반려견|반려동물|애견|펫/,
+            /(?:반려견|반려동물|애견|펫).{0,15}(?:금지|불가|제한|출입\s*금지|동반\s*불가|안\s*됨)/,
+          ),
+          isChildFriendly: !isAdultOnly,
+          sourceName: this.sourceName,
+          sourceUrl: detail.homepage || "https://korean.visitkorea.or.kr/main/fes_main.do",
+        });
+      },
+    );
+
+    return {
+      items: festivals
         .filter((item): item is CollectedFestival => !!item)
         .filter((item) => {
-          if (params.region && !item.region.includes(params.region)) return false;
+          if (params.region && !item.region.startsWith(params.region)) return false;
           if (params.category && item.category !== params.category) return false;
           return true;
-        });
-    } catch (error) {
-      console.error("[VisitKoreaCollector] TourAPI 호출 오류 (폴백 전환):", error);
-      return this.getMockFallbackData(params);
-    }
+        }),
+      mode: "live",
+    };
   }
 
   private async fetchDetails(contentId: string, contentTypeId: string, serviceKey: string) {
@@ -329,13 +399,13 @@ export class VisitKoreaCollector implements FestivalCollector {
         startDate: new Date("2026-12-11T18:00:00+09:00"),
         endDate: new Date("2027-01-24T22:00:00+09:00"),
         category: "CULTURE",
-        officialUrl: "https://www.stolantern.com/eng/main",
+        officialUrl: "https://stolantern.com",
         hasParking: false,
         hasShuttle: false,
         isPetFriendly: true,
         isChildFriendly: true,
         sourceName: this.sourceName,
-        sourceUrl: "https://www.stolantern.com/eng/main",
+        sourceUrl: "https://stolantern.com",
       },
       {
         name: "해운대 빛축제",
@@ -383,7 +453,7 @@ export class VisitKoreaCollector implements FestivalCollector {
         });
       })
       .filter((item) => {
-        if (params.region && !item.region.includes(params.region)) return false;
+        if (params.region && !item.region.startsWith(params.region)) return false;
         if (params.category && item.category !== params.category) return false;
         return true;
       });

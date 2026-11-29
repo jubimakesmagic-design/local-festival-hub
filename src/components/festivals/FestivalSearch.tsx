@@ -14,7 +14,12 @@ export function FestivalSearch() {
   const q = searchParams.get("q") || "";
   const currentStart = searchParams.get("start") || "";
   const currentEnd = searchParams.get("end") || "";
-  const hasUserLocation = Boolean(searchParams.get("lat") && searchParams.get("lng"));
+  const rawLat = searchParams.get("lat");
+  const rawLng = searchParams.get("lng");
+  const hasUserLocation =
+    rawLat !== null &&
+    rawLng !== null &&
+    isValidKoreaCoordinate(Number(rawLat), Number(rawLng));
 
   const [value, setValue] = useState(q);
   const [prevQ, setPrevQ] = useState(q);
@@ -226,6 +231,7 @@ export function FestivalSearch() {
               {value && (
                 <button
                   type="button"
+                  data-compact-control="true"
                   onClick={handleClearKeyword}
                   aria-label="검색어 지우기"
                   className="absolute inset-y-1 right-1 flex w-9 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"

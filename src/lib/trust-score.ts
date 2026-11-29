@@ -14,21 +14,25 @@ export interface TrustScoreParams {
 
 /**
  * 축제 정보의 신뢰도 점수를 계산합니다. (0 ~ 100점)
- * 
+ *
  * [점수 로직]
  * - 기본 50점 시작
  * - 가산:
  *   - 공식 URL 있음: +20
- *   - 지자체/문화재단 출처 포함: +15
- *   - 뉴스 출처 포함: +10
+ *   - 지자체/관광공사 출처 포함(LOCAL_GOV | VISIT_KOREA): +15
+ *   - 뉴스 출처 포함(NEWS): +10
+ *   - 검증 가능한 출처 2건 이상(sourceCount >= 2): +8
  *   - 날짜 명확: +10
- *   - 주소 명확(지번/도로명): +5
- *   - 주차/셔틀 버스 정보 있음: +5
+ *   - 주소 명확: +5
+ *   - 주차/셔틀 정보 있음: +5
+ *   - 축제 설명 있음: +4
+ *   - 실물 포스터 이미지 있음: +3
  * - 감산:
- *   - 사용자 제보로만 구성됨: -15
+ *   - 사용자 제보로만 구성됨: -20
  *   - 공식 URL 없음: -10
  *   - 날짜 불명확: -20
- *   - 출처 URL 없음: -20
+ *   - 유효한 상세 출처 URL 없음: -15
+ *   - 등록된 출처 유형 없음: -20
  */
 export function calculateTrustScore(params: TrustScoreParams): number {
   let score = 50;
@@ -40,11 +44,11 @@ export function calculateTrustScore(params: TrustScoreParams): number {
   if (params.hasOfficialUrl) {
     score += 20;
   }
-  
+
   if (uniqueSourceTypes.includes("LOCAL_GOV") || uniqueSourceTypes.includes("VISIT_KOREA")) {
     score += 15;
   }
-  
+
   if (uniqueSourceTypes.includes("NEWS")) {
     score += 10;
   }
@@ -52,15 +56,15 @@ export function calculateTrustScore(params: TrustScoreParams): number {
   if (sourceCount >= 2) {
     score += 8;
   }
-  
+
   if (params.hasDate) {
     score += 10;
   }
-  
+
   if (params.hasAddress) {
     score += 5;
   }
-  
+
   if (params.hasParkingOrShuttle) {
     score += 5;
   }

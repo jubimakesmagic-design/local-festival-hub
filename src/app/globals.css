@@ -1,65 +1,130 @@
 @import "tailwindcss";
 
+@custom-variant dark {
+  &:where(:root:has(> head > meta[name="color-scheme"][content="dark"]) *, .dark, .dark *) {
+    @slot;
+  }
+  @media (prefers-color-scheme: dark) {
+    &:where(:root:has(> head > meta[name="color-scheme"][content="light dark"]) *) {
+      @slot;
+    }
+  }
+}
+
 :root {
+  color-scheme: light dark;
+
   --background: 210 22% 98%;
   --foreground: 222 22% 13%;
-  
+
   --card: 0 0% 100%;
   --card-foreground: 222 28% 12%;
-  
+
   --popover: 0 0% 100%;
   --popover-foreground: 222 28% 12%;
-  
+
   --primary: 190 72% 32%;
   --primary-foreground: 0 0% 100%;
-  
+
   --secondary: 204 22% 93%;
   --secondary-foreground: 222 28% 12%;
-  
+
   --muted: 210 20% 95%;
   --muted-foreground: 216 12% 40%;
-  
+
   --accent: 35 86% 46%;
   --accent-foreground: 0 0% 100%;
-  
+
   --destructive: 350 85% 55%;
   --destructive-foreground: 0 0% 100%;
-  
+
   --border: 214 24% 88%;
   --input: 214 24% 88%;
   --ring: 199 89% 34%;
-  
+
+  --scrollbar-thumb: hsl(215 16% 52%);
+  --scrollbar-track: hsl(210 20% 94%);
+
   --radius: 0.5rem;
+
+  &:has(> head > meta[name="color-scheme"][content="dark"]) {
+    color-scheme: dark;
+  }
+
+  &:has(> head > meta[name="color-scheme"][content="light"]) {
+    color-scheme: light;
+  }
 }
 
+@media (prefers-color-scheme: dark) {
+  :root:has(> head > meta[name="color-scheme"][content="light dark"]) {
+    --background: 222 28% 9%;
+    --foreground: 210 24% 96%;
+
+    --card: 222 24% 12%;
+    --card-foreground: 210 30% 96%;
+
+    --popover: 222 28% 12%;
+    --popover-foreground: 210 30% 96%;
+
+    --primary: 186 66% 54%;
+    --primary-foreground: 222 34% 8%;
+
+    --secondary: 220 20% 18%;
+    --secondary-foreground: 210 30% 96%;
+
+    --muted: 220 20% 16%;
+    --muted-foreground: 215 16% 70%;
+
+    --accent: 38 88% 56%;
+    --accent-foreground: 222 34% 8%;
+
+    --destructive: 350 80% 58%;
+    --destructive-foreground: 0 0% 100%;
+
+    --border: 220 18% 22%;
+    --input: 220 18% 22%;
+    --ring: 199 90% 60%;
+
+    --scrollbar-thumb: hsl(215 18% 58%);
+    --scrollbar-track: hsl(222 24% 15%);
+  }
+}
+
+:root:has(> head > meta[name="color-scheme"][content="dark"]),
 .dark {
+  color-scheme: dark;
+
   --background: 222 28% 9%;
   --foreground: 210 24% 96%;
-  
+
   --card: 222 24% 12%;
   --card-foreground: 210 30% 96%;
-  
+
   --popover: 222 28% 12%;
   --popover-foreground: 210 30% 96%;
-  
+
   --primary: 186 66% 54%;
   --primary-foreground: 222 34% 8%;
-  
+
   --secondary: 220 20% 18%;
   --secondary-foreground: 210 30% 96%;
-  
+
   --muted: 220 20% 16%;
   --muted-foreground: 215 16% 70%;
-  
+
   --accent: 38 88% 56%;
   --accent-foreground: 222 34% 8%;
-  
+
   --destructive: 350 80% 58%;
   --destructive-foreground: 0 0% 100%;
-  
+
   --border: 220 18% 22%;
   --input: 220 18% 22%;
   --ring: 199 90% 60%;
+
+  --scrollbar-thumb: hsl(215 18% 58%);
+  --scrollbar-track: hsl(222 24% 15%);
 }
 
 @theme {
@@ -82,12 +147,11 @@
   --color-border: hsl(var(--border));
   --color-input: hsl(var(--input));
   --color-ring: hsl(var(--ring));
-  
+
   --radius-lg: var(--radius);
   --radius-md: calc(var(--radius) - 0.2rem);
   --radius-sm: calc(var(--radius) - 0.4rem);
 
-  /* 타이포그래피 확장 */
   --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif;
   --font-serif: var(--font-sans);
   --font-typewriter: ui-monospace, "SFMono-Regular", Consolas, monospace;
@@ -100,53 +164,6 @@ body {
   letter-spacing: 0;
   overflow-x: hidden;
   transition: background-color 0.2s ease, color 0.2s ease;
-}
-
-/* Legacy presentation helpers kept intentionally quiet for older components. */
-.polaroid-panel {
-  background-color: hsl(var(--card));
-  border: 1px solid hsl(var(--border));
-  padding: 14px;
-  box-shadow: 0 1px 2px hsl(var(--foreground) / 5%);
-  transition: border-color 0.2s ease, box-shadow 0.2s ease;
-}
-
-.polaroid-panel:hover {
-  box-shadow: 0 8px 24px hsl(var(--foreground) / 7%);
-  border-color: hsl(var(--primary) / 35%);
-}
-
-.masking-tape {
-  display: none;
-}
-
-.polaroid-panel:hover .masking-tape {
-  display: none;
-}
-
-.masking-tape-stripe {
-  display: none;
-}
-
-.polaroid-panel:hover .masking-tape-stripe {
-  display: none;
-}
-
-.stamp-badge {
-  border: 1px solid hsl(var(--primary) / 20%);
-  background-color: hsl(var(--primary) / 8%);
-  color: hsl(var(--primary));
-  font-family: var(--font-sans);
-  font-weight: 650;
-  text-transform: none;
-  border-radius: 8px;
-  padding: 3px 8px;
-  box-shadow: none;
-  transition: background-color 0.2s ease, border-color 0.2s ease;
-}
-
-.stamp-badge:hover {
-  background-color: hsl(var(--primary) / 10%);
 }
 
 .press-button {
@@ -173,18 +190,6 @@ body {
   box-shadow: 0 1px 2px hsl(var(--foreground) / 8%);
 }
 
-.font-typewriter {
-  font-family: var(--font-sans) !important;
-}
-
-.diary-divider {
-  border: none;
-  border-top: 1px solid hsl(var(--border));
-  height: 1px;
-  margin: 1.5rem 0;
-}
-
-/* 애니메이션 및 모션 효과 */
 @keyframes slideUp {
   from {
     transform: translateY(16px);
@@ -197,36 +202,7 @@ body {
 }
 
 .animate-slide-up {
-  animation: slideUp 0.6s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-
-@keyframes fadeIn {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
-.animate-fade-in {
-  animation: fadeIn 0.8s ease forwards;
-}
-
-@keyframes spin-slow {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
-}
-
-.animate-spin-slow {
-  animation: spin-slow 15s linear infinite;
-}
-
-/* Glassmorphism utility */
-.glass-panel {
-  background-color: hsl(var(--card) / 75%);
-  backdrop-filter: blur(12px);
-  border: 1px solid hsl(var(--border) / 50%);
-}
-
-.dark .glass-panel {
-  background-color: hsl(var(--card) / 65%);
+  animation: slideUp 0.5s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 /* ========================================
@@ -234,7 +210,6 @@ body {
    60대 이상 사용자의 폰 사용성 최적화
    ======================================== */
 
-/* 모바일 기본 폰트 크기 확대 및 한글 자간 개선 */
 @media (max-width: 768px) {
   html {
     font-size: 17px;
@@ -253,15 +228,29 @@ body {
     font-size: 16px !important;
   }
 
-  /* 인터랙티브 버튼 요소 최소 터치 타겟 보장 */
-  button, [role="button"] {
+  /* 인터랙티브 버튼 최소 터치 타겟 보장 (입력창 내부·정사각형 아이콘 보조 버튼은 data-compact-control로 제외) */
+  button:not([data-compact-control]),
+  [role="button"]:not([data-compact-control]) {
     min-height: 44px;
   }
 
-  /* 카드 내부 작은 아이콘 요소는 적절히 유지 */
-  .h-1, .w-1 {
-    min-height: auto;
-    min-width: auto;
+  .press-button:hover {
+    transform: none;
+  }
+
+  :root {
+    --muted-foreground: 215 14% 36%;
+  }
+
+  :root:has(> head > meta[name="color-scheme"][content="dark"]),
+  .dark {
+    --muted-foreground: 215 16% 75%;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root:has(> head > meta[name="color-scheme"][content="light dark"]) {
+      --muted-foreground: 215 16% 75%;
+    }
   }
 }
 
@@ -284,26 +273,6 @@ textarea:focus-visible {
   outline-offset: 3px;
 }
 
-@media (max-width: 768px) {
-  .press-button:hover {
-    transform: none;
-  }
-}
-
-/* muted-foreground 대비 비율 개선 (어두운 텍스트를 좀 더 진하게) */
-:root {
-  --muted-foreground-senior: 215 14% 36%;
-}
-
-@media (max-width: 768px) {
-  :root {
-    --muted-foreground: 215 14% 36%;
-  }
-  .dark {
-    --muted-foreground: 215 16% 75%;
-  }
-}
-
 /* 모바일 바텀시트 슬라이드 업 애니메이션 */
 @keyframes slideDown {
   from {
@@ -317,19 +286,35 @@ textarea:focus-visible {
 }
 
 dialog[open].animate-slide-down {
-  animation: slideDown 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: slideDown 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
-/* 스크롤바 가시성 (모바일 필터 패널 등) */
-@media (max-width: 768px) {
+@media (prefers-reduced-motion: reduce) {
+  .animate-slide-up,
+  dialog[open].animate-slide-down {
+    animation: none;
+  }
+}
+
+/* 표준 스크롤바 스타일 + 구형 WebKit 폴백 */
+.overflow-y-auto {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+@supports not (scrollbar-color: auto) {
+  .overflow-y-auto {
+    scrollbar-width: auto;
+  }
   .overflow-y-auto::-webkit-scrollbar {
-    width: 6px;
+    width: 8px;
+    height: 8px;
   }
   .overflow-y-auto::-webkit-scrollbar-track {
-    background: transparent;
+    background: var(--scrollbar-track);
   }
   .overflow-y-auto::-webkit-scrollbar-thumb {
-    background: hsl(var(--border));
-    border-radius: 3px;
+    background: var(--scrollbar-thumb);
+    border-radius: 4px;
   }
 }

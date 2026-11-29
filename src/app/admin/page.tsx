@@ -1,9 +1,18 @@
 // src/app/admin/page.tsx
+import type { Metadata } from "next";
 import { Lock, ShieldAlert } from "lucide-react";
 import { db, isDatabaseWritable } from "@/lib/db";
 import { getAdminAuthMode, isAdminAuthenticated } from "@/lib/admin-auth";
 import { AdminDashboardClient } from "./AdminDashboardClient";
 import { AdminLoginForm } from "./AdminLoginForm";
+
+export const metadata: Metadata = {
+  title: "관리자",
+  robots: {
+    index: false,
+    follow: false,
+  },
+};
 
 export const dynamic = "force-dynamic";
 
@@ -16,7 +25,7 @@ export default async function AdminPage() {
     return (
       <div className="relative min-h-screen bg-background py-12">
         <div className="container mx-auto max-w-lg px-4">
-          <div className="rounded-lg border border-border bg-card p-8 text-center shadow-sm space-y-4">
+          <div className="space-y-4 rounded-lg border border-border bg-card p-8 text-center shadow-sm">
             <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-lg bg-destructive/10 text-destructive">
               <Lock size={22} />
             </div>
@@ -24,7 +33,8 @@ export default async function AdminPage() {
               관리자 비밀번호가 설정되지 않았습니다
             </h1>
             <p className="text-sm leading-6 text-muted-foreground">
-              운영 환경(`NODE_ENV=production`)에서는 보안을 위해 `ADMIN_PASSWORD` 환경변수가 설정된 경우에만 관리자 화면을 열 수 있습니다.
+              운영 환경(<code className="rounded bg-secondary px-1.5 py-0.5 text-xs">NODE_ENV=production</code>)에서는 보안을 위해{" "}
+              <code className="rounded bg-secondary px-1.5 py-0.5 text-xs">ADMIN_PASSWORD</code> 환경변수가 설정된 경우에만 관리자 화면을 열 수 있습니다.
             </p>
           </div>
         </div>
@@ -73,20 +83,21 @@ export default async function AdminPage() {
 
           {authMode === "dev-bypass" && (
             <div className="mx-auto max-w-lg rounded-lg border border-primary/20 bg-secondary/50 p-3 text-xs font-medium leading-5 text-primary shadow-sm">
-              로컬 개발 모드입니다. `.env`에 `ADMIN_PASSWORD`를 설정하면 비밀번호 로그인 보호가 활성화됩니다.
+              로컬 개발 모드입니다. <code className="rounded bg-background px-1 py-0.5">.env</code>에{" "}
+              <code className="rounded bg-background px-1 py-0.5">ADMIN_PASSWORD</code>를 설정하면 비밀번호 로그인 보호가 활성화됩니다.
             </div>
           )}
 
           {!writable && (
-            <div className="mx-auto max-w-lg rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs font-medium leading-5 text-amber-700 dark:text-amber-300 shadow-sm">
+            <div className="mx-auto max-w-lg rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs font-medium leading-5 text-amber-700 shadow-sm dark:text-amber-300">
               현재 읽기 전용 데이터베이스 환경이므로 조회만 가능하며 승인·수집·수정 기능은 비활성화되어 있습니다.
             </div>
           )}
         </section>
 
         <AdminDashboardClient
-          initialSubmissions={JSON.parse(JSON.stringify(submissions))}
-          initialFestivals={JSON.parse(JSON.stringify(festivals))}
+          initialSubmissions={submissions}
+          initialFestivals={festivals}
           isWritable={writable}
           authMode={authMode}
         />

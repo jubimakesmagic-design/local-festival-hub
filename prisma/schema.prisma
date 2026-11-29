@@ -34,15 +34,23 @@ model Festival {
   updatedAt        DateTime          @updatedAt
   sources          FestivalSource[]
   programs         FestivalProgram[]
+
+  @@index([status, endDate])
+  @@index([status, startDate])
+  @@index([status, category])
+  @@index([status, region])
+  @@index([status, trustScore])
 }
 
 model FestivalSource {
   id         Int      @id @default(autoincrement())
   festivalId Int
   festival   Festival @relation(fields: [festivalId], references: [id], onDelete: Cascade)
-  name       String   // 예: "나주시 공식 블로그", "무등일보 사용자 제보"
+  name       String   // 예: "나주시 공식 블로그", "사용자 제보 출처"
   url        String
   type       String   // LOCAL_GOV, NEWS, USER_SUBMIT, VISIT_KOREA
+
+  @@index([festivalId])
 }
 
 model FestivalProgram {
@@ -52,6 +60,8 @@ model FestivalProgram {
   name       String
   time       String?
   content    String?
+
+  @@index([festivalId])
 }
 
 model UserSubmission {
@@ -67,4 +77,6 @@ model UserSubmission {
   submitterContact String?
   status           String   @default("PENDING") // PENDING, APPROVED, REJECTED
   createdAt        DateTime @default(now())
+
+  @@index([status, createdAt])
 }

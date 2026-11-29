@@ -1,14 +1,27 @@
 import crypto from "crypto";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 
 export const ADMIN_COOKIE_NAME = "lfh_admin_session";
 const SESSION_PAYLOAD = "local-festival-hub:admin:v1";
+const SESSION_TTL_SECONDS = 60 * 60 * 12; // 12시간
+
+const LOGIN_WINDOW_MS = 15 * 60 * 1000; // 15분
+const LOGIN_MAX_ATTEMPTS = 5;
+const loginAttempts = new Map<string, { count: number; resetAt: number }>();
 
 export type AdminAuthMode = "password" | "dev-bypass" | "locked-unconfigured";
 
 export function getConfiguredAdminPassword(): string | null {
   const raw = process.env.ADMIN_PASSWORD?.trim();
   if (!raw || raw === "your_admin_password_here") {
+    return null;
+  }
+  return raw;
+}
+
+export function getConfiguredCronSecret(): string | null {
+  const raw = process.env.CRON_SECRET?.trim();
+  if (!raw || raw === "your_cron_secret_here") {
     return null;
   }
   return raw;
@@ -27,8 +40,39 @@ export function getAdminAuthMode(): AdminAuthMode {
   return "dev-bypass";
 }
 
-function createSessionToken(secret: string): string {
-  return crypto.createHmac("sha256", secret).update(SESSION_PAYLOAD).digest("hex");
+function signSessionExpiry(secret: string, expSeconds: number): string {
+  return crypto
+    .createHmac("sha256", secret)
+    .update(`${SESSION_PAYLOAD}:${expSeconds}`)
+    .digest("hex");
+}
+
+export function createSessionToken(secret: string, nowMs = Date.now()): string {
+  const expSeconds = Math.floor(nowMs / 1000) + SESSION_TTL_SECONDS;
+  const sig = signSessionExpiry(secret, expSeconds);
+  return `${expSeconds}.${sig}`;
+}
+
+export function verifySessionToken(
+  token: string | undefined | null,
+  secret: string,
+  nowMs = Date.now(),
+): boolean {
+  if (!token) return false;
+  const dotIdx = token.indexOf(".");
+  if (dotIdx <= 0 || dotIdx === token.length - 1) return false;
+
+  const expPart = token.slice(0, dotIdx);
+  const sigPart = token.slice(dotIdx + 1);
+  if (!/^\d+$/.test(expPart)) return false;
+
+  const expSeconds = Number(expPart);
+  if (!Number.isSafeInteger(expSeconds) || expSeconds * 1000 <= nowMs) {
+    return false;
+  }
+
+  const expectedSig = signSessionExpiry(secret, expSeconds);
+  return safeEqualStrings(sigPart, expectedSig);
 }
 
 function safeEqualStrings(left: string, right: string): boolean {
@@ -46,6 +90,60 @@ export function verifyAdminPassword(inputPassword: string): boolean {
   return safeEqualStrings(inputPassword, configured);
 }
 
+function pruneExpiredLoginAttempts(nowMs: number) {
+  if (loginAttempts.size <= 100) return;
+  for (const [key, entry] of loginAttempts.entries()) {
+    if (entry.resetAt <= nowMs) {
+      loginAttempts.delete(key);
+    }
+  }
+}
+
+export function checkAdminLoginRateLimit(
+  clientKey: string,
+  nowMs = Date.now(),
+): { allowed: true } | { allowed: false; retryAfterSec: number } {
+  const entry = loginAttempts.get(clientKey);
+  if (!entry || entry.resetAt <= nowMs) {
+    if (entry) loginAttempts.delete(clientKey);
+    return { allowed: true };
+  }
+
+  if (entry.count >= LOGIN_MAX_ATTEMPTS) {
+    return {
+      allowed: false,
+      retryAfterSec: Math.max(1, Math.ceil((entry.resetAt - nowMs) / 1000)),
+    };
+  }
+
+  return { allowed: true };
+}
+
+export function recordAdminLoginFailure(clientKey: string, nowMs = Date.now()): void {
+  pruneExpiredLoginAttempts(nowMs);
+  const entry = loginAttempts.get(clientKey);
+  if (!entry || entry.resetAt <= nowMs) {
+    loginAttempts.set(clientKey, { count: 1, resetAt: nowMs + LOGIN_WINDOW_MS });
+    return;
+  }
+  entry.count += 1;
+}
+
+export function clearAdminLoginFailures(clientKey: string): void {
+  loginAttempts.delete(clientKey);
+}
+
+export async function getAdminClientKey(): Promise<string> {
+  try {
+    const headerStore = await headers();
+    const forwarded = headerStore.get("x-forwarded-for")?.split(",")[0]?.trim();
+    const realIp = headerStore.get("x-real-ip")?.trim();
+    return forwarded || realIp || "local";
+  } catch {
+    return "local";
+  }
+}
+
 export async function isAdminAuthenticated(): Promise<boolean> {
   const mode = getAdminAuthMode();
   if (mode === "dev-bypass") return true;
@@ -56,10 +154,7 @@ export async function isAdminAuthenticated(): Promise<boolean> {
 
   const cookieStore = await cookies();
   const token = cookieStore.get(ADMIN_COOKIE_NAME)?.value;
-  if (!token) return false;
-
-  const expected = createSessionToken(password);
-  return safeEqualStrings(token, expected);
+  return verifySessionToken(token, password);
 }
 
 export async function assertAdminAuthorized(): Promise<{ ok: true } | { ok: false; error: string }> {
@@ -93,7 +188,7 @@ export async function setAdminSessionCookie(): Promise<boolean> {
     sameSite: "lax",
     secure: process.env.NODE_ENV === "production",
     path: "/",
-    maxAge: 60 * 60 * 12, // 12시간 유지
+    maxAge: SESSION_TTL_SECONDS,
   });
   return true;
 }
@@ -104,10 +199,9 @@ export async function clearAdminSessionCookie(): Promise<void> {
 }
 
 export function verifyCronAuthorization(authHeader: string | null): boolean {
-  const secret =
-    process.env.CRON_SECRET?.trim() || getConfiguredAdminPassword() || "";
+  const secret = getConfiguredCronSecret() || getConfiguredAdminPassword();
 
-  if (!secret || secret === "your_cron_secret_here") {
+  if (!secret) {
     return process.env.NODE_ENV !== "production";
   }
 

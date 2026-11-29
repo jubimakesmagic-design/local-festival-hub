@@ -45,7 +45,7 @@ export function AdminLoginForm() {
           <Lock size={18} />
         </div>
         <div>
-          <h3 className="text-base font-bold text-foreground">관리자 인증</h3>
+          <h2 className="text-base font-bold text-foreground">관리자 인증</h2>
           <p className="text-xs text-muted-foreground">
             설정된 관리자 비밀번호를 입력하면 대시보드가 열립니다.
           </p>
@@ -77,6 +77,7 @@ export function AdminLoginForm() {
             />
             <button
               type="button"
+              data-compact-control="true"
               aria-pressed={showPassword}
               aria-label={showPassword ? "비밀번호 숨기기" : "비밀번호 표시"}
               onClick={() => setShowPassword((prev) => !prev)}
