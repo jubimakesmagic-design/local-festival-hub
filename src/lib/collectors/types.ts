@@ -36,6 +36,7 @@ export interface CollectedFestival {
   isChildFriendly: boolean;
   sourceName: string;
   sourceUrl: string;
+  sponsorInfo?: string;
   programs?: CollectedProgram[];
 }
 

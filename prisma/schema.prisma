@@ -26,20 +26,33 @@ model Festival {
   hasShuttle       Boolean           @default(false)
   isPetFriendly    Boolean           @default(false)
   isChildFriendly  Boolean           @default(false)
-  congestionStatus String            @default("NORMAL") // LOW, NORMAL, HIGH
-  trustScore       Int               @default(50)
-  views            Int               @default(0)
-  status           String            @default("NEEDS_REVIEW") // NEEDS_REVIEW, VERIFIED, REJECTED
-  createdAt        DateTime          @default(now())
-  updatedAt        DateTime          @updatedAt
-  sources          FestivalSource[]
-  programs         FestivalProgram[]
+  congestionStatus   String            @default("NORMAL") // LOW, NORMAL, HIGH
+  budgetManwon       Int?              // 지방재정365 공시 총사업비 (단위: 만 원, 예: 125000 = 12.5억 원)
+  budgetYear         Int?              // 공시 회계연도 (예: 2025)
+  sponsorInfo        String?           // 주최·후원기관 요약
+  isMajorDesignated  Boolean           @default(false) // 문체부 문화관광축제·명예축제 또는 공시 3억 이상 대형 축제
+  hasNationalContest Boolean           @default(false) // 전국대회·경연·콘테스트·마라톤·공모전 포함 여부
+  hasPrizeEvent      Boolean           @default(false) // 경품 추첨·스탬프 투어·상품권/페이백·무료 시식/증정 포함 여부
+  perkHighlightsJson String?           // FestivalPerkHighlight[] JSON (추출 근거 문구 및 출처 URL)
+  benefitScore       Int               @default(0)     // 규모·대회·경품 종합 지수 (0~100)
+  trustScore         Int               @default(50)
+  views              Int               @default(0)
+  status             String            @default("NEEDS_REVIEW") // NEEDS_REVIEW, VERIFIED, REJECTED
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+  sources            FestivalSource[]
+  programs           FestivalProgram[]
 
   @@index([status, endDate])
   @@index([status, startDate])
   @@index([status, category])
   @@index([status, region])
   @@index([status, trustScore])
+  @@index([status, benefitScore])
+  @@index([status, budgetManwon])
+  @@index([status, isMajorDesignated])
+  @@index([status, hasNationalContest])
+  @@index([status, hasPrizeEvent])
 }
 
 model FestivalSource {

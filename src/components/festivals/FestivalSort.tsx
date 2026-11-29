@@ -42,6 +42,8 @@ export function FestivalSort() {
       >
         {hasLocation && <option value="distance">내 주변 가까운 순</option>}
         <option value="trust">신뢰도 높은 순</option>
+        <option value="benefit">규모·대회·경품순</option>
+        <option value="budget">공시 예산 큰 순</option>
         <option value="date">축제 시작일순</option>
         <option value="newest">최근 등록순</option>
         <option value="views">조회 인기순</option>

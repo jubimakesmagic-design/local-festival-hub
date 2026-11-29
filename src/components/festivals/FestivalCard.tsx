@@ -3,6 +3,7 @@ import Link from "next/link";
 import type React from "react";
 import {
   ArrowRight,
+  Award,
   Baby,
   Bus,
   Calendar,
@@ -10,13 +11,17 @@ import {
   CheckCircle2,
   ExternalLink,
   Eye,
+  Gift,
   Info,
+  Landmark,
   MapPin,
   Navigation,
   PawPrint,
+  Trophy,
 } from "lucide-react";
 import { FestivalStatusBadge } from "./FestivalStatusBadge";
 import { FestivalImage } from "./FestivalImage";
+import { formatBudgetCompactBadge } from "@/lib/collectors/perks";
 import { isLikelyStockImage, normalizeUrl } from "@/lib/collectors/quality";
 import { formatKoreaDateRange } from "@/lib/dates";
 
@@ -36,6 +41,12 @@ export interface FestivalCardProps {
     hasShuttle: boolean;
     isPetFriendly: boolean;
     isChildFriendly: boolean;
+    budgetManwon?: number | null;
+    budgetYear?: number | null;
+    isMajorDesignated?: boolean;
+    hasNationalContest?: boolean;
+    hasPrizeEvent?: boolean;
+    benefitScore?: number;
     trustScore: number;
     views: number;
     status: string;
@@ -67,6 +78,13 @@ export function FestivalCard({ festival, distanceKm }: FestivalCardProps) {
   const hasRealPoster = Boolean(festival.imageUrl && !isLikelyStockImage(festival.imageUrl));
   const safeOfficialUrl = normalizeUrl(festival.officialUrl);
   const formattedCategory = categoryLabels[festival.category] || festival.category;
+  const budgetBadge = formatBudgetCompactBadge(festival.budgetManwon);
+  const hasPerkBadges = Boolean(
+    budgetBadge ||
+      festival.isMajorDesignated ||
+      festival.hasNationalContest ||
+      festival.hasPrizeEvent,
+  );
   const features = [
     { enabled: festival.hasParking, icon: Car, label: "주차", title: "주차공간 제공" },
     { enabled: festival.hasShuttle, icon: Bus, label: "셔틀", title: "셔틀버스 운영" },
@@ -139,6 +157,38 @@ export function FestivalCard({ festival, distanceKm }: FestivalCardProps) {
               {festival.name}
             </h2>
           </Link>
+
+          {hasPerkBadges && (
+            <div className="mb-2.5 flex flex-wrap items-center gap-1.5">
+              {budgetBadge && (
+                <span
+                  title={`${festival.budgetYear || "최근"}년 지방재정365 공시 총사업비`}
+                  className="inline-flex items-center gap-1 rounded-md border border-sky-500/25 bg-sky-500/10 px-2 py-0.5 text-[11px] font-semibold text-sky-700 dark:text-sky-300"
+                >
+                  <Landmark size={11} className="shrink-0" />
+                  <span>{budgetBadge}</span>
+                </span>
+              )}
+              {!budgetBadge && festival.isMajorDesignated && (
+                <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                  <Award size={11} className="shrink-0" />
+                  <span>대형·공식지정</span>
+                </span>
+              )}
+              {festival.hasNationalContest && (
+                <span className="inline-flex items-center gap-1 rounded-md border border-violet-500/25 bg-violet-500/10 px-2 py-0.5 text-[11px] font-semibold text-violet-700 dark:text-violet-300">
+                  <Trophy size={11} className="shrink-0" />
+                  <span>전국대회</span>
+                </span>
+              )}
+              {festival.hasPrizeEvent && (
+                <span className="inline-flex items-center gap-1 rounded-md border border-rose-500/25 bg-rose-500/10 px-2 py-0.5 text-[11px] font-semibold text-rose-700 dark:text-rose-300">
+                  <Gift size={11} className="shrink-0" />
+                  <span>경품·혜택</span>
+                </span>
+              )}
+            </div>
+          )}
 
           <p className="mb-4 line-clamp-3 text-sm leading-6 text-muted-foreground">
             {festival.description || "축제 소개가 준비 중입니다."}

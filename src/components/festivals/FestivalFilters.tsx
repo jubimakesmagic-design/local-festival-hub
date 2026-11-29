@@ -24,6 +24,9 @@ export function FestivalFilters({ resultCount }: { resultCount?: number }) {
   const hasShuttle = searchParams.get("shuttle") === "true";
   const isPetFriendly = searchParams.get("pet") === "true";
   const isChildFriendly = searchParams.get("child") === "true";
+  const isMajor = searchParams.get("major") === "true";
+  const hasContest = searchParams.get("contest") === "true";
+  const hasPrize = searchParams.get("prize") === "true";
   const defaultProgress = hasDateRange ? "all" : "active";
   const currentProgress = searchParams.get("progress") || defaultProgress;
 
@@ -32,6 +35,9 @@ export function FestivalFilters({ resultCount }: { resultCount?: number }) {
     currentCategory !== "all",
     currentMonth !== "all",
     currentProgress !== defaultProgress,
+    isMajor,
+    hasContest,
+    hasPrize,
     hasParking,
     hasShuttle,
     isPetFriendly,
@@ -243,6 +249,54 @@ export function FestivalFilters({ resultCount }: { resultCount?: number }) {
               </button>
             );
           })}
+        </div>
+      </div>
+
+      <div className="space-y-2.5">
+        <h3 className="text-sm font-semibold text-foreground">규모 · 대회 · 경품</h3>
+        <div className="space-y-2">
+          {[
+            {
+              key: "major",
+              val: isMajor,
+              label: "대형 · 예산 축제",
+              hint: "공시 3억↑·문체부 지정",
+            },
+            {
+              key: "contest",
+              val: hasContest,
+              label: "전국대회 · 경연",
+              hint: "가요제·마라톤·콘테스트",
+            },
+            {
+              key: "prize",
+              val: hasPrize,
+              label: "경품 · 이벤트 혜택",
+              hint: "추첨·스탬프·상품권·시식",
+            },
+          ].map((opt) => (
+            <label
+              key={opt.key}
+              className={`flex min-h-11 cursor-pointer items-start space-x-3 rounded-lg border px-3 py-2.5 text-sm font-medium transition-colors ${
+                opt.val
+                  ? "border-primary/40 bg-primary/10 text-foreground"
+                  : "border-border bg-background hover:bg-secondary/60"
+              }`}
+            >
+              <input
+                type="checkbox"
+                checked={opt.val}
+                onChange={(e) => updateFilterParam(opt.key, e.target.checked)}
+                className="mt-0.5 h-5 w-5 shrink-0 cursor-pointer rounded-sm border-border text-primary focus:ring-primary/20"
+              />
+              <span className="flex flex-col leading-tight">
+                <span>{opt.label}</span>
+                <span className="mt-0.5 text-[11px] font-normal text-muted-foreground">
+                  {opt.hint}
+                </span>
+              </span>
+            </label>
+          ))}
         </div>
       </div>
 

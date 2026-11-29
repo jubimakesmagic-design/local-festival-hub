@@ -1,6 +1,10 @@
 // src/lib/collectors/sync.ts
 import { db, isDatabaseWritable } from "../db";
 import { calculateTrustScore } from "../trust-score";
+import { getLofin365ApiKey } from "./config";
+import { fetchLofin365Budgets, matchFestivalBudget } from "./lofin365Budget";
+import { evaluateFestivalPerks, parsePerkHighlights } from "./perks";
+import { scanFestivalsWebPerks } from "./perkWebScanner";
 import { VisitKoreaCollector } from "./visitKoreaCollector";
 import { StandardFestivalCollector } from "./standardFestivalCollector";
 import { KcisaCultureCollector } from "./kcisaCultureCollector";
@@ -57,6 +61,10 @@ export interface SyncFestivalsOptions {
   trigger?: "manual" | "cron" | "cli";
   collectors?: FestivalCollector[];
   persistRunLog?: boolean;
+  /** 지방재정365 예산·문체부 지정·대회/경품 분석 실행 여부 (기본: 커스텀 테스트 수집기가 아닐 때 true) */
+  enrichPerks?: boolean;
+  /** 방안 2: 진행·개막 임박 축제 공식 홈페이지 및 보도자료 RSS 경품/전국대회 스캔 여부 */
+  scanWebPerks?: boolean;
 }
 
 type ExistingFestival = Festival & {
@@ -465,11 +473,6 @@ async function runSyncFestivalsInternal(options: SyncFestivalsOptions): Promise<
 
   if (allCollected.length === 0) {
     report.details.push("수집된 신규·갱신 축제 데이터가 없습니다. 연동 키 설정 상태를 확인해주세요.");
-    report.durationMs = Date.now() - startedAt;
-    if (persistRunLog) {
-      await saveSyncRunLog(trigger, report);
-    }
-    return report;
   }
 
   for (const scraped of allCollected) {
@@ -520,6 +523,10 @@ async function runSyncFestivalsInternal(options: SyncFestivalsOptions): Promise<
       const updatedShuttle = matched.hasShuttle || scraped.hasShuttle;
       const updatedPet = matched.isPetFriendly || scraped.isPetFriendly;
       const updatedChild = matched.isChildFriendly || scraped.isChildFriendly;
+      const updatedSponsorInfo =
+        matched.sponsorInfo && matched.sponsorInfo.length >= (scraped.sponsorInfo?.length || 0)
+          ? matched.sponsorInfo
+          : scraped.sponsorInfo || matched.sponsorInfo || null;
 
       const normalizedScrapedSourceUrl = getStorageSourceUrl(scraped);
       const sourceExists = normalizedScrapedSourceUrl
@@ -622,6 +629,7 @@ async function runSyncFestivalsInternal(options: SyncFestivalsOptions): Promise<
             hasShuttle: updatedShuttle,
             isPetFriendly: updatedPet,
             isChildFriendly: updatedChild,
+            sponsorInfo: updatedSponsorInfo,
             trustScore: newScore,
             status: newStatus,
           },
@@ -648,6 +656,7 @@ async function runSyncFestivalsInternal(options: SyncFestivalsOptions): Promise<
         hasShuttle: updatedShuttle,
         isPetFriendly: updatedPet,
         isChildFriendly: updatedChild,
+        sponsorInfo: updatedSponsorInfo,
         trustScore: newScore,
         status: newStatus,
       });
@@ -702,6 +711,7 @@ async function runSyncFestivalsInternal(options: SyncFestivalsOptions): Promise<
             hasShuttle: scraped.hasShuttle,
             isPetFriendly: scraped.isPetFriendly,
             isChildFriendly: scraped.isChildFriendly,
+            sponsorInfo: scraped.sponsorInfo || null,
             trustScore,
             status,
           },
@@ -745,6 +755,13 @@ async function runSyncFestivalsInternal(options: SyncFestivalsOptions): Promise<
     }
   }
 
+  const shouldEnrichPerks = options.enrichPerks ?? !options.collectors;
+  const shouldScanWebPerks = options.scanWebPerks ?? !options.collectors;
+
+  if (shouldEnrichPerks && existingFestivals.length > 0) {
+    await enrichFestivalPerksAndBudgets(existingFestivals, syncNow, shouldScanWebPerks, report);
+  }
+
   report.durationMs = Date.now() - startedAt;
   if (persistRunLog) {
     await saveSyncRunLog(trigger, report);
@@ -758,6 +775,157 @@ async function runSyncFestivalsInternal(options: SyncFestivalsOptions): Promise<
     durationMs: report.durationMs,
   });
   return report;
+}
+
+async function enrichFestivalPerksAndBudgets(
+  existingFestivals: ExistingFestival[],
+  syncNow: Date,
+  scanWebPerks: boolean,
+  report: SyncReport,
+) {
+  const budgetFetch = await fetchLofin365Budgets(getLofin365ApiKey());
+  const budgetRecords = budgetFetch.records;
+
+  // 방안 2: 진행 중·개막 60일 이내 공개(VERIFIED) 축제를 대상으로 공식 홈페이지 및 보도자료 RSS에서 경품·전국대회 공지 스캔
+  const sixtyDaysMs = 60 * 24 * 60 * 60 * 1000;
+  let webHighlightsById = new Map<number, ReturnType<typeof parsePerkHighlights>>();
+  let webScanNotice = "";
+
+  if (scanWebPerks) {
+    const activeUpcomingTargets = existingFestivals
+      .filter(
+        (fest) =>
+          fest.status === "VERIFIED" &&
+          fest.endDate.getTime() >= syncNow.getTime() &&
+          fest.startDate.getTime() <= syncNow.getTime() + sixtyDaysMs,
+      )
+      .sort((a, b) => {
+        // 1순위: 아직 웹/언론 혜택 근거가 없는 축제
+        const aHasWeb = parsePerkHighlights(a.perkHighlightsJson).some(
+          (h) => h.sourceLabel?.includes("공식 홈페이지") || h.sourceLabel?.includes("언론 보도"),
+        );
+        const bHasWeb = parsePerkHighlights(b.perkHighlightsJson).some(
+          (h) => h.sourceLabel?.includes("공식 홈페이지") || h.sourceLabel?.includes("언론 보도"),
+        );
+        if (aHasWeb !== bHasWeb) return aHasWeb ? 1 : -1;
+
+        // 2순위: 연중 상설 행사(90일 초과)보다 실제 시즌·단기 개막 축제를 우선 스캔
+        const ninetyDaysMs = 90 * 24 * 60 * 60 * 1000;
+        const aIsSeasonal = a.endDate.getTime() - a.startDate.getTime() <= ninetyDaysMs;
+        const bIsSeasonal = b.endDate.getTime() - b.startDate.getTime() <= ninetyDaysMs;
+        if (aIsSeasonal !== bIsSeasonal) return aIsSeasonal ? -1 : 1;
+
+        // 3순위: 신뢰도·규모가 높은 축제 우선, 이후 개막일 임박순
+        if (b.trustScore !== a.trustScore) return b.trustScore - a.trustScore;
+        return Math.abs(a.startDate.getTime() - syncNow.getTime()) - Math.abs(b.startDate.getTime() - syncNow.getTime());
+      })
+      .map((fest) => ({
+        id: fest.id,
+        name: fest.name,
+        region: fest.region,
+        officialUrl: fest.officialUrl,
+      }));
+
+    if (activeUpcomingTargets.length > 0) {
+      const webScan = await scanFestivalsWebPerks(activeUpcomingTargets, 60);
+      webHighlightsById = webScan.highlightsByFestivalId;
+      webScanNotice = `공식웹·보도자료 스캔 ${webScan.scannedCount}건 중 ${webScan.enrichedFestivalCount}건 혜택 포착(공식홈 ${webScan.officialSiteHits}·언론 ${webScan.newsRssHits})`;
+    }
+  }
+
+  let budgetMatchedCount = 0;
+  let majorCount = 0;
+  let contestCount = 0;
+  let prizeCount = 0;
+
+  const updates: Array<{
+    id: number;
+    data: {
+      budgetManwon: number | null;
+      budgetYear: number | null;
+      sponsorInfo: string | null;
+      isMajorDesignated: boolean;
+      hasNationalContest: boolean;
+      hasPrizeEvent: boolean;
+      benefitScore: number;
+      perkHighlightsJson: string | null;
+    };
+  }> = [];
+
+  for (const fest of existingFestivals) {
+    const budgetMatch =
+      budgetRecords.length > 0 ? matchFestivalBudget(fest.name, fest.region, budgetRecords) : null;
+    if (budgetMatch) budgetMatchedCount++;
+
+    const evaluated = evaluateFestivalPerks({
+      name: fest.name,
+      region: fest.region,
+      description: fest.description,
+      sponsorInfo: fest.sponsorInfo,
+      officialUrl: fest.officialUrl,
+      programs: fest.programs,
+      budgetMatch,
+      existingBudgetManwon: fest.budgetManwon,
+      existingBudgetYear: fest.budgetYear,
+      existingHighlights: parsePerkHighlights(fest.perkHighlightsJson),
+      extraHighlights: webHighlightsById.get(fest.id),
+    });
+
+    if (evaluated.isMajorDesignated) majorCount++;
+    if (evaluated.hasNationalContest) contestCount++;
+    if (evaluated.hasPrizeEvent) prizeCount++;
+
+    const changed =
+      fest.budgetManwon !== evaluated.budgetManwon ||
+      fest.budgetYear !== evaluated.budgetYear ||
+      fest.sponsorInfo !== evaluated.sponsorInfo ||
+      fest.isMajorDesignated !== evaluated.isMajorDesignated ||
+      fest.hasNationalContest !== evaluated.hasNationalContest ||
+      fest.hasPrizeEvent !== evaluated.hasPrizeEvent ||
+      fest.benefitScore !== evaluated.benefitScore ||
+      fest.perkHighlightsJson !== evaluated.perkHighlightsJson;
+
+    if (changed) {
+      updates.push({
+        id: fest.id,
+        data: {
+          budgetManwon: evaluated.budgetManwon,
+          budgetYear: evaluated.budgetYear,
+          sponsorInfo: evaluated.sponsorInfo,
+          isMajorDesignated: evaluated.isMajorDesignated,
+          hasNationalContest: evaluated.hasNationalContest,
+          hasPrizeEvent: evaluated.hasPrizeEvent,
+          benefitScore: evaluated.benefitScore,
+          perkHighlightsJson: evaluated.perkHighlightsJson,
+        },
+      });
+    }
+  }
+
+  if (updates.length > 0) {
+    // SQLite 단일 트랜잭션으로 일괄 반영해 빠른 성능과 원자성을 확보합니다.
+    await db.$transaction(
+      updates.map((u) =>
+        db.festival.update({
+          where: { id: u.id },
+          data: u.data,
+        }),
+      ),
+    );
+  }
+
+  report.collectorStatuses.push({
+    id: "lofin365-budget",
+    sourceName: "지방재정365 원가회계·혜택 보강",
+    sourceType: "PUBLIC_STANDARD",
+    mode: budgetFetch.mode === "error" ? "error" : "live",
+    count: budgetMatchedCount,
+    message: `${budgetFetch.notice} · 예산 매칭 ${budgetMatchedCount}건${webScanNotice ? ` · ${webScanNotice}` : ""}`,
+  });
+
+  report.details.push(
+    `[규모·혜택 보강] 예산 매칭 ${budgetMatchedCount}건 · 대형/지정 ${majorCount}건 · 전국대회 ${contestCount}건 · 경품/혜택 ${prizeCount}건${webScanNotice ? ` (${webScanNotice})` : ""}`,
+  );
 }
 
 async function saveSyncRunLog(trigger: string, report: SyncReport) {

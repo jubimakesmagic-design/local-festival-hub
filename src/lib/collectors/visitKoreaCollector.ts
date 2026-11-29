@@ -44,6 +44,9 @@ export interface TourApiItem {
   eventplace?: string;
   playtime?: string;
   usetimefestival?: string;
+  discountinfofestival?: string;
+  sponsor1?: string;
+  sponsor2?: string;
   program?: string;
   subevent?: string;
   mapx?: string;
@@ -320,6 +323,8 @@ export class VisitKoreaCollector implements FestivalCollector {
           agelimit?: string;
           eventplace?: string;
           usetimefestival?: string;
+          discountinfofestival?: string;
+          sponsorInfo?: string;
           programs: CollectedProgram[];
           quotaExhausted?: boolean;
         } = { programs: [] };
@@ -355,6 +360,7 @@ export class VisitKoreaCollector implements FestivalCollector {
         const combinedOverview = [
           detail.overview,
           detail.usetimefestival ? `이용 요금: ${detail.usetimefestival}` : undefined,
+          detail.discountinfofestival ? `할인·혜택: ${detail.discountinfofestival}` : undefined,
         ]
           .filter(Boolean)
           .join(" ");
@@ -388,6 +394,7 @@ export class VisitKoreaCollector implements FestivalCollector {
           isChildFriendly: !isAdultOnly,
           sourceName: this.sourceName,
           sourceUrl: detail.homepage || "https://korean.visitkorea.or.kr/main/fes_main.do",
+          sponsorInfo: detail.sponsorInfo,
           programs: detail.programs,
         });
       },
@@ -445,8 +452,15 @@ export class VisitKoreaCollector implements FestivalCollector {
 
       const playtime = stripHtml(introItem?.playtime);
       const usetimefestival = stripHtml(introItem?.usetimefestival);
+      const discountinfofestival = stripHtml(introItem?.discountinfofestival);
       const program = stripHtml(introItem?.program);
       const subevent = stripHtml(introItem?.subevent);
+      const sponsor1 = stripHtml(introItem?.sponsor1);
+      const sponsor2 = stripHtml(introItem?.sponsor2);
+      const sponsorParts = [
+        sponsor1 ? `주최: ${sponsor1}` : undefined,
+        sponsor2 && sponsor2 !== sponsor1 ? `주관·후원: ${sponsor2}` : undefined,
+      ].filter(Boolean);
 
       return {
         homepage: extractUrlFromHtml(commonItem?.homepage),
@@ -455,6 +469,8 @@ export class VisitKoreaCollector implements FestivalCollector {
         agelimit: stripHtml(introItem?.agelimit),
         eventplace: stripHtml(introItem?.eventplace),
         usetimefestival,
+        discountinfofestival,
+        sponsorInfo: sponsorParts.length > 0 ? sponsorParts.join(" · ") : undefined,
         programs: buildVisitKoreaPrograms(
           { playtime, program, subevent, usetimefestival },
           [],

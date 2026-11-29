@@ -28,6 +28,11 @@ describe("seeded SQLite database integrity", () => {
     assert.equal(indexNames.has("Festival_status_category_idx"), true);
     assert.equal(indexNames.has("Festival_status_region_idx"), true);
     assert.equal(indexNames.has("Festival_status_trustScore_idx"), true);
+    assert.equal(indexNames.has("Festival_status_benefitScore_idx"), true);
+    assert.equal(indexNames.has("Festival_status_budgetManwon_idx"), true);
+    assert.equal(indexNames.has("Festival_status_isMajorDesignated_idx"), true);
+    assert.equal(indexNames.has("Festival_status_hasNationalContest_idx"), true);
+    assert.equal(indexNames.has("Festival_status_hasPrizeEvent_idx"), true);
     assert.equal(indexNames.has("FestivalSource_festivalId_idx"), true);
     assert.equal(indexNames.has("FestivalProgram_festivalId_idx"), true);
     assert.equal(indexNames.has("UserSubmission_status_createdAt_idx"), true);

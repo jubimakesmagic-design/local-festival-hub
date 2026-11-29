@@ -7,6 +7,7 @@ export type PublicApiIntegrationId =
   | "seoul-open-api"
   | "gyeonggi-open-api"
   | "busan-festival"
+  | "lofin365-budget"
   | "gemini-rss";
 
 export interface PublicApiIntegrationStatus {
@@ -60,6 +61,10 @@ export function getSeoulOpenApiKey(): string | null {
 
 export function getGyeonggiOpenApiKey(): string | null {
   return readConfiguredEnv("GYEONGGI_OPEN_API_KEY");
+}
+
+export function getLofin365ApiKey(): string | null {
+  return readConfiguredEnv("LOFIN365_API_KEY");
 }
 
 export function getGeminiApiKey(): string | null {
@@ -125,6 +130,15 @@ export function getPublicApiIntegrationStatuses(): PublicApiIntegrationStatus[] 
       envVars: ["DATA_GO_KR_API_KEY", "BUSAN_FESTIVAL_API_KEY"],
       portalUrl: "https://www.data.go.kr/data/15063500/openapi.do",
       configured: Boolean(getBusanFestivalApiKey()),
+    },
+    {
+      id: "lofin365-budget",
+      name: "지방재정365 행사축제원가회계정보 (EVFTCT)",
+      provider: "행정안전부 · 지방재정365",
+      coverage: "광역 5억↑·기초 3억↑ 축제 공시 총사업비·순원가 (공개 데이터 자동 연동)",
+      envVars: ["LOFIN365_API_KEY (선택)"],
+      portalUrl: "https://www.lofin365.go.kr/portal/LF5110000.do?pdtaId=DY0VO3AMKXCLGZYEM3X9933183&rdIncrYn=Y&frstParamYn=Y",
+      configured: true,
     },
     {
       id: "gemini-rss",

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import {
   ArrowLeft,
+  Award,
   Baby,
   Bus,
   Calendar,
@@ -12,11 +13,15 @@ import {
   Clock,
   ExternalLink,
   Eye,
+  Gift,
   Info,
+  Landmark,
   Link2,
   MapPin,
   PawPrint,
   ShieldCheck,
+  Sparkles,
+  Trophy,
 } from "lucide-react";
 import { db, isDatabaseWritable } from "@/lib/db";
 import { isAdminAuthenticated } from "@/lib/admin-auth";
@@ -25,6 +30,11 @@ import { FestivalMapPlaceholder } from "@/components/festivals/FestivalMapPlaceh
 import { FestivalViewTracker } from "@/components/festivals/FestivalViewTracker";
 import { FestivalImage } from "@/components/festivals/FestivalImage";
 import { Badge } from "@/components/ui/Badge";
+import {
+  formatBudgetCompactBadge,
+  formatBudgetKorean,
+  parsePerkHighlights,
+} from "@/lib/collectors/perks";
 import {
   isLikelyStockImage,
   isSpecificSourceUrl,
@@ -173,6 +183,18 @@ export default async function FestivalDetailPage({ params }: PageProps) {
     { flag: festival.isChildFriendly, icon: Baby, label: "아이 동반 추천", fallback: "연령 안내 확인 필요" },
   ];
 
+  const perkHighlights = parsePerkHighlights(festival.perkHighlightsJson);
+  const formattedBudget = formatBudgetKorean(festival.budgetManwon);
+  const compactBudgetBadge = formatBudgetCompactBadge(festival.budgetManwon);
+  const hasPerkSection = Boolean(
+    perkHighlights.length > 0 ||
+      formattedBudget ||
+      festival.sponsorInfo ||
+      festival.isMajorDesignated ||
+      festival.hasNationalContest ||
+      festival.hasPrizeEvent,
+  );
+
   let gradientClass = "from-secondary via-card to-background";
   switch (festival.category) {
     case "FOOD":
@@ -263,6 +285,42 @@ export default async function FestivalDetailPage({ params }: PageProps) {
               {formattedCategory}
             </Badge>
             <FestivalStatusBadge startDate={festival.startDate} endDate={festival.endDate} />
+            {compactBudgetBadge && (
+              <span
+                className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs font-semibold ${
+                  hasRealPoster
+                    ? "border-sky-300/40 bg-sky-500/25 text-white"
+                    : "border-sky-500/25 bg-sky-500/10 text-sky-700 dark:text-sky-300"
+                }`}
+              >
+                <Landmark size={12} />
+                <span>{compactBudgetBadge}</span>
+              </span>
+            )}
+            {festival.hasNationalContest && (
+              <span
+                className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs font-semibold ${
+                  hasRealPoster
+                    ? "border-violet-300/40 bg-violet-500/25 text-white"
+                    : "border-violet-500/25 bg-violet-500/10 text-violet-700 dark:text-violet-300"
+                }`}
+              >
+                <Trophy size={12} />
+                <span>전국대회·경연</span>
+              </span>
+            )}
+            {festival.hasPrizeEvent && (
+              <span
+                className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs font-semibold ${
+                  hasRealPoster
+                    ? "border-rose-300/40 bg-rose-500/25 text-white"
+                    : "border-rose-500/25 bg-rose-500/10 text-rose-700 dark:text-rose-300"
+                }`}
+              >
+                <Gift size={12} />
+                <span>경품·혜택</span>
+              </span>
+            )}
           </div>
           <h1 className="mt-3 max-w-4xl text-3xl font-bold leading-tight tracking-normal md:text-5xl">
             {festival.name}
@@ -336,6 +394,104 @@ export default async function FestivalDetailPage({ params }: PageProps) {
                 </div>
               </div>
             </section>
+
+            {hasPerkSection && (
+              <section className="rounded-lg border border-border bg-card p-5 shadow-sm md:p-6">
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
+                  <div className="flex items-center gap-2">
+                    <Sparkles size={18} className="shrink-0 text-primary" />
+                    <h2 className="text-base font-semibold text-foreground">
+                      규모 · 후원 · 전국대회 · 경품 혜택
+                    </h2>
+                  </div>
+                  {festival.benefitScore > 0 && (
+                    <span className="rounded-md bg-primary/10 px-2.5 py-1 text-xs font-semibold text-primary">
+                      규모·혜택 지수 {festival.benefitScore}점
+                    </span>
+                  )}
+                </div>
+
+                {(formattedBudget || festival.sponsorInfo) && (
+                  <div className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    {formattedBudget && (
+                      <div className="rounded-lg border border-sky-500/25 bg-sky-500/10 p-3.5">
+                        <div className="flex items-center gap-1.5 text-xs font-semibold text-sky-700 dark:text-sky-300">
+                          <Landmark size={14} className="shrink-0" />
+                          <span>지방재정365 공시 총사업비 ({festival.budgetYear || "최근"}년)</span>
+                        </div>
+                        <div className="mt-1 text-lg font-bold text-foreground">
+                          {formattedBudget}
+                        </div>
+                      </div>
+                    )}
+                    {festival.sponsorInfo && (
+                      <div className="rounded-lg border border-border bg-background p-3.5">
+                        <div className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
+                          <Award size={14} className="shrink-0 text-primary" />
+                          <span>주최 · 후원기관</span>
+                        </div>
+                        <div className="mt-1 text-sm font-semibold leading-5 text-foreground">
+                          {festival.sponsorInfo}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {perkHighlights.length > 0 && (
+                  <div className="space-y-2.5">
+                    {perkHighlights.map((item, idx) => {
+                      const safeLink = normalizeUrl(item.sourceUrl);
+                      const iconEl =
+                        item.kind === "budget" ? (
+                          <Landmark size={15} className="mt-0.5 shrink-0 text-sky-600 dark:text-sky-400" />
+                        ) : item.kind === "contest" ? (
+                          <Trophy size={15} className="mt-0.5 shrink-0 text-violet-600 dark:text-violet-400" />
+                        ) : item.kind === "prize" ? (
+                          <Gift size={15} className="mt-0.5 shrink-0 text-rose-600 dark:text-rose-400" />
+                        ) : (
+                          <Award size={15} className="mt-0.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                        );
+
+                      return (
+                        <div
+                          key={`${item.kind}-${idx}`}
+                          className="flex items-start justify-between gap-3 rounded-lg border border-border bg-background p-3.5 text-sm"
+                        >
+                          <div className="flex min-w-0 items-start gap-2.5">
+                            {iconEl}
+                            <div className="min-w-0 space-y-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-semibold text-foreground">{item.label}</span>
+                                {item.sourceLabel && (
+                                  <span className="rounded bg-secondary px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+                                    {item.sourceLabel}
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-xs leading-5 text-muted-foreground">
+                                {item.detail}
+                              </p>
+                            </div>
+                          </div>
+                          {safeLink && (
+                            <a
+                              href={safeLink}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border bg-card px-2 py-1 text-xs font-semibold text-primary hover:border-primary"
+                            >
+                              <span>근거</span>
+                              <ExternalLink size={11} />
+                            </a>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            )}
 
             <section className="rounded-lg border border-border bg-card p-5 shadow-sm md:p-6">
               <div className="mb-5 flex items-center gap-2 border-b border-border pb-3">

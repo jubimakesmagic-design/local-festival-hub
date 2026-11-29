@@ -72,6 +72,9 @@ export default async function Home({ searchParams }: PageProps) {
   const hasShuttle = resolvedParams.shuttle === "true";
   const isPetFriendly = resolvedParams.pet === "true";
   const isChildFriendly = resolvedParams.child === "true";
+  const isMajor = resolvedParams.major === "true";
+  const hasContest = resolvedParams.contest === "true";
+  const hasPrize = resolvedParams.prize === "true";
 
   const today = getFestivalNow();
 
@@ -113,6 +116,9 @@ export default async function Home({ searchParams }: PageProps) {
   if (hasShuttle) where.hasShuttle = true;
   if (isPetFriendly) where.isPetFriendly = true;
   if (isChildFriendly) where.isChildFriendly = true;
+  if (isMajor) where.isMajorDesignated = true;
+  if (hasContest) where.hasNationalContest = true;
+  if (hasPrize) where.hasPrizeEvent = true;
 
   // 개최 월 필터 (연말·연초 경계 누락 방지를 위해 기준 연도 전후 3개년 월간 범위 오버랩 검사)
   if (month !== "all") {
@@ -179,7 +185,11 @@ export default async function Home({ searchParams }: PageProps) {
   }
 
   let orderBy: Prisma.FestivalOrderByWithRelationInput[];
-  if (sort === "newest") {
+  if (sort === "benefit") {
+    orderBy = [{ benefitScore: "desc" }, { budgetManwon: "desc" }, { trustScore: "desc" }, { startDate: "asc" }];
+  } else if (sort === "budget") {
+    orderBy = [{ budgetManwon: "desc" }, { benefitScore: "desc" }, { trustScore: "desc" }, { id: "asc" }];
+  } else if (sort === "newest") {
     orderBy = [{ createdAt: "desc" }, { id: "desc" }];
   } else if (sort === "date") {
     orderBy = [{ startDate: "asc" }, { trustScore: "desc" }, { id: "asc" }];
@@ -253,6 +263,9 @@ export default async function Home({ searchParams }: PageProps) {
   if (progress !== progressDefault && PROGRESS_LABELS[progress]) {
     activeChips.push(PROGRESS_LABELS[progress]);
   }
+  if (isMajor) activeChips.push("대형·예산 축제");
+  if (hasContest) activeChips.push("전국대회·경연");
+  if (hasPrize) activeChips.push("경품·혜택");
   if (hasParking) activeChips.push("주차 가능");
   if (hasShuttle) activeChips.push("셔틀 운영");
   if (isPetFriendly) activeChips.push("반려동물 동반");

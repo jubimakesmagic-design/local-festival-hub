@@ -141,12 +141,19 @@ export function mapStandardFestivalItem(
 
   const rawContent = cleanPlusDelimiter(item.fstvlCo);
   const host = cleanPlusDelimiter(item.auspcInsttNm) || cleanPlusDelimiter(item.mnnstNm);
+  const supporter = cleanPlusDelimiter(item.suprtInsttNm);
   const tel = stripHtml(item.phoneNumber || item.telno);
   const relateInfo = cleanPlusDelimiter(item.relateInfo);
+  const sponsorParts = [
+    host ? `주최·주관: ${host}` : undefined,
+    supporter ? `후원: ${supporter}` : undefined,
+  ].filter(Boolean);
+  const sponsorInfo = sponsorParts.length > 0 ? sponsorParts.join(" · ") : undefined;
   const descriptionParts = [
     rawContent,
     venue && address && !address.includes(venue) ? `개최장소: ${venue}` : undefined,
     host ? `주최·주관: ${host}` : undefined,
+    supporter ? `후원: ${supporter}` : undefined,
     tel ? `문의: ${tel}` : undefined,
     relateInfo,
   ].filter(Boolean);
@@ -185,6 +192,7 @@ export function mapStandardFestivalItem(
     isChildFriendly: !isAdultOnly,
     sourceName,
     sourceUrl: homepage || "https://www.data.go.kr/data/15013104/standard.do",
+    sponsorInfo,
   });
 }
 

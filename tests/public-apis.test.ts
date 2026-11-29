@@ -102,8 +102,9 @@ describe("public API configuration resolution", () => {
 
         const statuses = getPublicApiIntegrationStatuses();
         const official = statuses.filter((s) => !s.optionalSupplementary);
-        assert.equal(official.length, 6);
-        assert.equal(official.filter((s) => s.configured).length, 4);
+        assert.equal(official.length, 7);
+        // DATA_GO_KR_API_KEY 4종 + 지방재정365 공개 데이터 자동 연동 1종 = 5종 활성
+        assert.equal(official.filter((s) => s.configured).length, 5);
       },
     );
   });
