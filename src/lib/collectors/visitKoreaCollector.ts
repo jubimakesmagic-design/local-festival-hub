@@ -12,6 +12,7 @@ import {
   extractDataGoKrError,
   fetchWithRetry,
   inferFestivalCategory,
+  isRelevantFestivalWindow,
   mapWithConcurrency,
 } from "./http";
 import { normalizeCollectedFestival, normalizeRegion, stripHtml } from "./quality";
@@ -50,6 +51,8 @@ export interface TourApiInfoItem {
 
 const MAX_PAGES = 10;
 const PAGE_SIZE = 100;
+// 공공데이터포털 개발계정(일 1,000건) 트래픽 한도를 보호하기 위해 진행·예정 축제 상위 80건에 대해 상세 보강(2호출/건)을 수행합니다.
+const MAX_DETAIL_ENRICH = 80;
 
 const NEGATIVE_ONLY_RE =
   /^(?:없음|불가|불가능|미제공|미운영|해당\s*없음|주차\s*불가|주차장\s*없음|no|none|-+)$/i;
@@ -206,7 +209,10 @@ export class VisitKoreaCollector implements FestivalCollector {
       };
     }
 
-    const { compact: eventStartDate } = getKoreaYearMonthDay(getFestivalNow());
+    const now = getFestivalNow();
+    // 이미 개막해 진행 중인 장기·계절 축제를 놓치지 않도록 60일 전부터 조회하고 현행 기간 창으로 선별합니다.
+    const lookbackStart = new Date(now.getTime() - 60 * 24 * 60 * 60 * 1000);
+    const { compact: eventStartDate } = getKoreaYearMonthDay(lookbackStart);
     const serviceKey = encodeDataGoKrKey(apiKey);
     const baseUrl = "https://apis.data.go.kr/B551011/KorService2/searchFestival2";
 
@@ -260,25 +266,58 @@ export class VisitKoreaCollector implements FestivalCollector {
       };
     }
 
+    // 날짜 파싱·기간 선별 후 진행·예정 축제 중 시작일이 가까운 상위 MAX_DETAIL_ENRICH건만 상세 API로 보강해 일일 트래픽 한도를 보호합니다.
+    const validEntries = allRawItems
+      .map((item) => {
+        const startDate = parseTourApiDate(item.eventstartdate, false);
+        const endDate = parseTourApiDate(item.eventenddate || item.eventstartdate, true);
+        if (!startDate || !endDate || !isRelevantFestivalWindow(startDate, endDate, now)) {
+          return null;
+        }
+        return { item, startDate, endDate };
+      })
+      .filter((entry): entry is { item: TourApiItem; startDate: Date; endDate: Date } => entry !== null);
+
+    const enrichTargetIds = new Set(
+      validEntries
+        .filter((entry) => entry.endDate.getTime() >= now.getTime() && entry.item.contentid)
+        .sort((a, b) => a.startDate.getTime() - b.startDate.getTime())
+        .slice(0, MAX_DETAIL_ENRICH)
+        .map((entry) => entry.item.contentid as string),
+    );
+
+    let detailQuotaExhausted = false;
+    let detailEnrichedCount = 0;
+
     const festivals = await mapWithConcurrency(
-      allRawItems,
-      6,
-      async (item): Promise<CollectedFestival | null> => {
+      validEntries,
+      4,
+      async ({ item, startDate, endDate }): Promise<CollectedFestival | null> => {
         const title = stripHtml(item.title) || "이름 없는 축제";
         const addr = [stripHtml(item.addr1), stripHtml(item.addr2)].filter(Boolean).join(" ");
         const contentId = item.contentid || "";
         const contentTypeId = item.contenttypeid || "15";
         const tel = stripHtml(item.tel) || "";
 
-        const startDate = parseTourApiDate(item.eventstartdate, false);
-        const endDate = parseTourApiDate(item.eventenddate || item.eventstartdate, true);
-        if (!startDate || !endDate) {
-          return null;
-        }
+        let detail: {
+          homepage?: string;
+          overview?: string;
+          parking?: string;
+          agelimit?: string;
+          eventplace?: string;
+          usetimefestival?: string;
+          programs: CollectedProgram[];
+          quotaExhausted?: boolean;
+        } = { programs: [] };
 
-        const detail = contentId
-          ? await this.fetchDetails(contentId, contentTypeId, serviceKey)
-          : { programs: [] as CollectedProgram[] };
+        if (contentId && enrichTargetIds.has(contentId) && !detailQuotaExhausted) {
+          detail = await this.fetchDetails(contentId, contentTypeId, serviceKey);
+          if (detail.quotaExhausted) {
+            detailQuotaExhausted = true;
+          } else {
+            detailEnrichedCount++;
+          }
+        }
 
         const rawImage = item.firstimage || item.firstimage2;
         const image = rawImage?.replace(
@@ -351,7 +390,7 @@ export class VisitKoreaCollector implements FestivalCollector {
     return {
       items: filtered,
       mode: "live",
-      notice: `총 ${firstPage.totalCount}건 중 ${allRawItems.length}건 조회(${totalPages}페이지)`,
+      notice: `총 ${firstPage.totalCount}건 중 ${allRawItems.length}건 조회(${totalPages}페이지, 진행·예정 ${detailEnrichedCount}건 상세 보강${detailQuotaExhausted ? " · 일일 상세 트래픽 한도 도달" : ""})`,
     };
   }
 
@@ -361,22 +400,34 @@ export class VisitKoreaCollector implements FestivalCollector {
 
     const commonUrl = `https://apis.data.go.kr/B551011/KorService2/detailCommon2${commonParams}`;
     const introUrl = `https://apis.data.go.kr/B551011/KorService2/detailIntro2${typedParams}`;
-    const infoUrl = `https://apis.data.go.kr/B551011/KorService2/detailInfo2${typedParams}`;
 
     try {
-      const [commonResponse, introResponse, infoResponse] = await Promise.all([
+      const [commonResponse, introResponse] = await Promise.all([
         fetch(commonUrl, { signal: AbortSignal.timeout(4500) }),
         fetch(introUrl, { signal: AbortSignal.timeout(4500) }),
-        fetch(infoUrl, { signal: AbortSignal.timeout(4500) }),
       ]);
 
-      const common = commonResponse.ok ? await commonResponse.json() : null;
-      const intro = introResponse.ok ? await introResponse.json() : null;
-      const info = infoResponse.ok ? await infoResponse.json() : null;
+      const [commonText, introText] = await Promise.all([
+        commonResponse.text(),
+        introResponse.text(),
+      ]);
+
+      const commonErr = extractDataGoKrError(commonText);
+      const introErr = extractDataGoKrError(introText);
+      const hitQuota =
+        commonResponse.status === 429 ||
+        introResponse.status === 429 ||
+        /LIMITED_NUMBER|코드 22/i.test(`${commonErr || ""} ${introErr || ""}`);
+
+      if (hitQuota) {
+        return { programs: [] as CollectedProgram[], quotaExhausted: true };
+      }
+
+      const common = commonResponse.ok && !commonErr ? JSON.parse(commonText) : null;
+      const intro = introResponse.ok && !introErr ? JSON.parse(introText) : null;
 
       const commonItem = this.firstApiItem(common) as TourApiItem | undefined;
       const introItem = this.firstApiItem(intro) as TourApiItem | undefined;
-      const infoItems = this.listApiItems(info) as TourApiInfoItem[];
 
       const playtime = stripHtml(introItem?.playtime);
       const usetimefestival = stripHtml(introItem?.usetimefestival);
@@ -392,7 +443,7 @@ export class VisitKoreaCollector implements FestivalCollector {
         usetimefestival,
         programs: buildVisitKoreaPrograms(
           { playtime, program, subevent, usetimefestival },
-          infoItems,
+          [],
         ),
       };
     } catch {

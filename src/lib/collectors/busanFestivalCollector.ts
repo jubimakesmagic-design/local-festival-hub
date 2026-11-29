@@ -93,12 +93,20 @@ export function parseBusanFestivalPageResponse(rawText: string): {
   };
 }
 
+function cleanBusanTitle(raw?: string): string | undefined {
+  const cleaned = stripHtml(raw);
+  if (!cleaned) return undefined;
+  return cleaned
+    .replace(/\s*\(\s*한(?:\s*,\s*(?:영|중간|중번|중|일))+\s*\)\s*$/g, "")
+    .trim();
+}
+
 export function mapBusanFestivalItem(
   item: BusanFestivalItem,
   sourceName: string,
   referenceNow: Date = getFestivalNow(),
 ): CollectedFestival | null {
-  const name = stripHtml(item.MAIN_TITLE) || stripHtml(item.TITLE);
+  const name = cleanBusanTitle(item.MAIN_TITLE) || cleanBusanTitle(item.TITLE);
   if (!name || name.length < 2) return null;
 
   const dateRange =

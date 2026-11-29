@@ -108,4 +108,32 @@ describe("sync deduplication", () => {
     );
     assert.equal(duplicate, false);
   });
+
+  it("does not merge two different-season festivals that share the same municipal tourism portal URL", () => {
+    const duplicate = isDuplicateFestival(
+      {
+        name: "해운대 모래축제",
+        region: "부산 해운대구",
+        startDate: new Date("2026-05-15T00:00:00+09:00"),
+        endDate: new Date("2026-05-18T23:59:59+09:00"),
+        sourceUrl: "https://www.haeundae.go.kr/tour/index.do",
+      },
+      {
+        name: "해운대 빛축제",
+        region: "부산 해운대구",
+        startDate: new Date("2026-11-28T00:00:00+09:00"),
+        endDate: new Date("2027-01-31T23:59:59+09:00"),
+        sources: [
+          {
+            id: 1,
+            festivalId: 1,
+            name: "해운대구청",
+            url: "https://www.haeundae.go.kr/tour/index.do",
+            type: "LOCAL_GOV",
+          },
+        ],
+      },
+    );
+    assert.equal(duplicate, false);
+  });
 });

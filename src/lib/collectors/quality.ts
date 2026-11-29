@@ -41,12 +41,19 @@ const DISTRICT_SUFFIX_RE = /[시군구]$/;
 const STREET_OR_LOCALITY_SUFFIX_RE = /(?:대로|로|길|동|읍|면|리|가)$/;
 
 function decodeHtmlEntities(value: string) {
-  return value
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'");
+  let decoded = value;
+  for (let i = 0; i < 2; i++) {
+    const next = decoded
+      .replace(/&amp;/g, "&")
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">")
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;|&apos;/g, "'")
+      .replace(/&nbsp;/g, " ");
+    if (next === decoded) break;
+    decoded = next;
+  }
+  return decoded;
 }
 
 export function stripHtml(value?: string | null): string | undefined {
@@ -54,7 +61,8 @@ export function stripHtml(value?: string | null): string | undefined {
 
   const stripped = decodeHtmlEntities(value)
     .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/?[^>]+(>|$)/g, "")
+    // 실제 HTML 태그(<a ...>, <b>, </div> 등)만 제거하고 한글 꺾쇠 표기(<오백에 삼십> 등)는 보존합니다.
+    .replace(/<\/?[a-zA-Z][^>]*>/g, "")
     .replace(/\s+/g, " ")
     .trim();
 
@@ -119,6 +127,18 @@ export function isSpecificSourceUrl(url?: string | null): boolean {
       return false;
     }
 
+    // 공공데이터포털 데이터셋 카탈로그 페이지 및 검색 피드 URL은 개별 축제 전용 출처가 아닙니다.
+    if (
+      (parsed.hostname === "www.data.go.kr" || parsed.hostname === "data.go.kr") &&
+      pathname.startsWith("/data/")
+    ) {
+      return false;
+    }
+
+    if (parsed.hostname === "news.google.com" && pathname.startsWith("/rss")) {
+      return false;
+    }
+
     return pathname.length > 1 || parsed.searchParams.size > 0;
   } catch {
     return false;
@@ -164,12 +184,18 @@ export function normalizeRegion(region?: string | null): string {
 
   const parts = value.split(" ");
   const province = parts[0];
-  const normalizedProvince =
+  let normalizedProvince =
     PROVINCE_ALIASES.find(([pattern]) => pattern.test(province))?.[1] || province;
 
+  // 공공데이터포털 표준데이터의 '전남광주통합특별시' 표기를 자치구/시군 기준으로 정규화합니다.
+  if (province === "전남광주통합특별시") {
+    const second = parts[1] || "";
+    normalizedProvince = /^(?:동구|서구|남구|북구|광산구)$/.test(second) ? "광주" : "전남";
+  }
+
   // 세종특별자치시는 단층제 자치단체이므로 도로명/동 이름이 시군구로 붙지 않도록 단일 표기합니다.
-  if (normalizedProvince === "세종") {
-    return "세종";
+  if (normalizedProvince === "세종" || normalizedProvince === "전국") {
+    return normalizedProvince;
   }
 
   const candidateDistrict = parts[1];

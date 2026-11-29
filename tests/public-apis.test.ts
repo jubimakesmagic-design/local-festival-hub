@@ -277,6 +277,38 @@ describe("Standard Festival (MOIS) collector parser and mapper", () => {
     const stale = mapStandardFestivalItem(parsed.items[1], "전국문화축제표준데이터", REF_NOW);
     assert.equal(stale, null);
   });
+
+  it("supports top-level { header, body } live envelope, '+' cleanup, and integrated province names", () => {
+    const parsed = parseStandardFestivalPageResponse(
+      JSON.stringify({
+        header: { resultCode: "00", resultMsg: "NORMAL SERVICE." },
+        body: {
+          totalCount: 1,
+          items: {
+            item: [
+              {
+                fstvlNm: "광주 추억의 충장축제",
+                opar: "금남로+충장로+5.18민주광장 일원",
+                fstvlStartDate: "2026-10-07",
+                fstvlEndDate: "2026-10-11",
+                fstvlCo: "충장 퍼레이드+K-뷰티쇼",
+                auspcInsttNm: "전남광주통합특별시 동구+충장축제위원회",
+                rdnmadr: "전남광주통합특별시 동구 금남로 220",
+                latitude: "35.14935078",
+                longitude: "126.9161135",
+              },
+            ],
+          },
+        },
+      }),
+    );
+
+    assert.equal(parsed.totalCount, 1);
+    const mapped = mapStandardFestivalItem(parsed.items[0], "전국문화축제표준데이터", REF_NOW);
+    assert.ok(mapped);
+    assert.equal(mapped.region, "광주 동구");
+    assert.ok(mapped.description?.includes("충장 퍼레이드, K-뷰티쇼"));
+  });
 });
 
 describe("KCISA Culture Portal collector parser and mapper", () => {
@@ -332,6 +364,39 @@ describe("KCISA Culture Portal collector parser and mapper", () => {
 
     const play = mapKcisaCultureItem(parsed.items[1], "문화포털", REF_NOW);
     assert.equal(play, null);
+
+    // serviceTp=B 실제 응답: 이중 엔티티 보존 + 비축제 안내 공지 차단 검증
+    const notice = mapKcisaCultureItem(
+      {
+        seq: "111",
+        serviceName: "행사/축제",
+        realmName: "행사/축제",
+        title: "서울영화센터 단체관람 할인 안내",
+        startDate: "20261201",
+        endDate: "20261231",
+        area: "서울",
+      },
+      "문화포털",
+      REF_NOW,
+    );
+    assert.equal(notice, null);
+
+    const nightEvent = mapKcisaCultureItem(
+      {
+        seq: "112",
+        serviceName: "행사/축제",
+        realmName: "행사/축제",
+        title: "2026 화성행궁 &amp;lt;야간개장&amp;gt;",
+        startDate: "20261201",
+        endDate: "20261231",
+        area: "경기",
+        sigungu: "수원시",
+      },
+      "문화포털",
+      REF_NOW,
+    );
+    assert.ok(nightEvent);
+    assert.equal(nightEvent.name, "2026 화성행궁 <야간개장>");
   });
 });
 
@@ -445,7 +510,7 @@ describe("Busan Festival collector parser and mapper", () => {
           item: [
             {
               UC_SEQ: 412,
-              MAIN_TITLE: "해운대 빛축제",
+              MAIN_TITLE: "해운대 빛축제(한,영, 중간,중번,일)",
               GUGUN_NM: "해운대구",
               LAT: 35.158698,
               LNG: 129.160384,
@@ -465,6 +530,7 @@ describe("Busan Festival collector parser and mapper", () => {
 
     const mapped = mapBusanFestivalItem(parsed.items[0], "부산축제정보서비스", REF_NOW);
     assert.ok(mapped);
+    assert.equal(mapped.name, "해운대 빛축제");
     assert.equal(mapped.region, "부산 해운대구");
     assert.equal(mapped.category, "ART");
     assert.equal(mapped.hasExactCoords, true);

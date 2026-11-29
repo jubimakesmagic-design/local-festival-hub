@@ -28,6 +28,8 @@ describe("URL quality and ID validation", () => {
 
   it("distinguishes specific source URLs from generic root/portal pages", () => {
     assert.equal(isSpecificSourceUrl("https://korean.visitkorea.or.kr/main/fes_main.do"), false);
+    assert.equal(isSpecificSourceUrl("https://www.data.go.kr/data/15013104/standard.do"), false);
+    assert.equal(isSpecificSourceUrl("https://news.google.com/rss/search?q=축제"), false);
     assert.equal(isSpecificSourceUrl("https://www.heyri.net"), false);
     assert.equal(isSpecificSourceUrl("https://www.wando.go.kr/tour"), true);
     assert.equal(isSpecificSourceUrl("https://www.localnews.co.kr/news/articleView.html?idxno=20261129"), true);
@@ -52,6 +54,7 @@ describe("region normalization and coordinate resolution", () => {
     assert.equal(normalizeRegion("전북자치도 전주시 완산구"), "전북 전주시");
     assert.equal(normalizeRegion("강원자치도 강릉시 경포로 365"), "강원 강릉시");
     assert.equal(normalizeRegion("경기도 광주시 곤지암읍"), "경기 광주시");
+    assert.equal(normalizeRegion("전국 마포구"), "전국");
   });
 
   it("checks address candidate before falling back to province center", () => {

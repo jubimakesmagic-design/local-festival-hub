@@ -169,15 +169,6 @@ export function isDuplicateFestival(
   scraped: Pick<CollectedFestival, "name" | "region" | "startDate" | "endDate" | "sourceUrl">,
   existing: Pick<ExistingFestival, "name" | "region" | "startDate" | "endDate" | "sources">,
 ): boolean {
-  const sourceUrl = normalizeUrl(scraped.sourceUrl);
-  if (
-    sourceUrl &&
-    isSpecificSourceUrl(sourceUrl) &&
-    existing.sources.some((source) => normalizeUrl(source.url) === sourceUrl)
-  ) {
-    return true;
-  }
-
   const regionMatches = hasRegionOverlap(scraped.region, existing.region);
   const nameScore = getNameSimilarity(scraped.name, existing.name, regionMatches);
   const datesMatch = datesOverlapOrNear(
@@ -186,6 +177,19 @@ export function isDuplicateFestival(
     existing.startDate,
     existing.endDate,
   );
+
+  // 지자체 관광 포털 URL(/tour/index.do 등)을 여러 계절 축제가 공유하는 경우가 많아
+  // URL이 같더라도 기간이 겹치거나 인접하고(datesMatch) 이름/지역 정합성이 맞을 때만 동일 축제로 병합합니다.
+  const sourceUrl = normalizeUrl(scraped.sourceUrl);
+  if (
+    sourceUrl &&
+    isSpecificSourceUrl(sourceUrl) &&
+    datesMatch &&
+    (nameScore >= 0.45 || regionMatches) &&
+    existing.sources.some((source) => normalizeUrl(source.url) === sourceUrl)
+  ) {
+    return true;
+  }
 
   if (nameScore >= 0.82 && datesMatch) return true;
   if (nameScore >= 0.68 && regionMatches && datesMatch) return true;

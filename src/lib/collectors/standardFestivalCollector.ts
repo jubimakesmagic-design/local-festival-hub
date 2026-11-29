@@ -47,6 +47,12 @@ const ENDPOINT = "https://api.data.go.kr/openapi/tn_pubr_public_cltur_fstvl_api"
 const PAGE_SIZE = 100;
 const MAX_PAGES = 20;
 
+function cleanPlusDelimiter(value?: string): string | undefined {
+  const cleaned = stripHtml(value);
+  if (!cleaned) return undefined;
+  return cleaned.replace(/\s*\+\s*/g, ", ");
+}
+
 export function parseStandardFestivalPageResponse(rawText: string): {
   items: StandardFestivalItem[];
   totalCount: number;
@@ -56,15 +62,15 @@ export function parseStandardFestivalPageResponse(rawText: string): {
     throw new Error(gatewayError);
   }
 
-  let data: {
-    response?: {
-      header?: { resultCode?: string; resultMsg?: string };
-      body?: {
-        totalCount?: number | string;
-        items?: StandardFestivalItem[] | { item?: StandardFestivalItem | StandardFestivalItem[] };
-      };
+  type Envelope = {
+    header?: { resultCode?: string; resultMsg?: string };
+    body?: {
+      totalCount?: number | string;
+      items?: StandardFestivalItem[] | { item?: StandardFestivalItem | StandardFestivalItem[] };
     };
   };
+
+  let data: Envelope & { response?: Envelope };
 
   try {
     data = JSON.parse(rawText);
@@ -72,14 +78,16 @@ export function parseStandardFestivalPageResponse(rawText: string): {
     throw new Error("전국문화축제표준데이터 API가 유효한 JSON을 반환하지 않았습니다.");
   }
 
-  const resultCode = data?.response?.header?.resultCode;
+  // 실제 api.data.go.kr 표준데이터 응답은 최상위 { header, body } 형태와 { response: { header, body } } 형태 모두 존재합니다.
+  const envelope: Envelope = data.response ?? data;
+  const resultCode = envelope?.header?.resultCode;
   if (resultCode && resultCode !== "00" && resultCode !== "0000" && resultCode !== "03") {
     throw new Error(
-      `전국문화축제표준데이터 오류 (${resultCode}): ${data?.response?.header?.resultMsg || "알 수 없는 오류"}`,
+      `전국문화축제표준데이터 오류 (${resultCode}): ${envelope?.header?.resultMsg || "알 수 없는 오류"}`,
     );
   }
 
-  const body = data?.response?.body;
+  const body = envelope?.body;
   const totalCount = Number(body?.totalCount ?? 0) || 0;
   const rawItems = body?.items;
 
@@ -119,9 +127,9 @@ export function mapStandardFestivalItem(
 
   const roadAddr = stripHtml(item.rdnmadr);
   const lotAddr = stripHtml(item.lnmadr);
-  const venue = stripHtml(item.opar);
+  const venue = cleanPlusDelimiter(item.opar);
   const address = roadAddr || lotAddr || venue;
-  const regionSource = roadAddr || lotAddr || stripHtml(item.insttNm) || stripHtml(item.auspcInsttNm) || venue;
+  const regionSource = roadAddr || lotAddr || stripHtml(item.insttNm) || cleanPlusDelimiter(item.auspcInsttNm) || venue;
   const region = normalizeRegion(regionSource);
 
   const rawLat = item.latitude !== undefined ? Number(item.latitude) : NaN;
@@ -131,10 +139,10 @@ export function mapStandardFestivalItem(
     ? { latitude: rawLat, longitude: rawLng }
     : resolveKoreaCoordinates(region, address);
 
-  const rawContent = stripHtml(item.fstvlCo);
-  const host = stripHtml(item.auspcInsttNm) || stripHtml(item.mnnstNm);
+  const rawContent = cleanPlusDelimiter(item.fstvlCo);
+  const host = cleanPlusDelimiter(item.auspcInsttNm) || cleanPlusDelimiter(item.mnnstNm);
   const tel = stripHtml(item.phoneNumber || item.telno);
-  const relateInfo = stripHtml(item.relateInfo);
+  const relateInfo = cleanPlusDelimiter(item.relateInfo);
   const descriptionParts = [
     rawContent,
     venue && address && !address.includes(venue) ? `개최장소: ${venue}` : undefined,

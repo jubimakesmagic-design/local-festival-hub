@@ -123,7 +123,7 @@ export function getPublicApiIntegrationStatuses(): PublicApiIntegrationStatus[] 
       provider: "부산광역시 · 공공데이터포털",
       coverage: "부산 16개 구·군 대표 축제 · 실좌표 · 교통/운영시간",
       envVars: ["DATA_GO_KR_API_KEY", "BUSAN_FESTIVAL_API_KEY"],
-      portalUrl: "https://www.data.go.kr/data/15063421/openapi.do",
+      portalUrl: "https://www.data.go.kr/data/15063500/openapi.do",
       configured: Boolean(getBusanFestivalApiKey()),
     },
     {

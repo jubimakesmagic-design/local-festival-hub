@@ -22,6 +22,7 @@ import { isValidKoreaCoordinate, resolveKoreaCoordinates } from "@/lib/korea-coo
 
 export interface KcisaCultureItem {
   seq?: string | number;
+  serviceName?: string;
   title?: string;
   startDate?: string;
   endDate?: string;
@@ -41,6 +42,9 @@ export interface KcisaCultureItem {
 const ENDPOINT = "https://apis.data.go.kr/B553457/cultureinfo/period2";
 const PAGE_SIZE = 100;
 const MAX_PAGES = 10;
+
+const KCISA_NON_FESTIVAL_NOTICE_RE =
+  /단체관람|할인\s*안내|휴관|운영\s*안내|모집\s*공고|교육생|수강생|서포터즈|자원봉사자\s*모집|예매\s*안내|입장권\s*안내/;
 
 function extractXmlTag(block: string, tag: string): string | undefined {
   const match = block.match(new RegExp(`<${tag}>([\\s\\S]*?)<\\/${tag}>`, "i"));
@@ -98,6 +102,7 @@ export function parseKcisaPageResponse(rawText: string): {
     const block = m[1];
     return {
       seq: extractXmlTag(block, "seq"),
+      serviceName: extractXmlTag(block, "serviceName"),
       title: extractXmlTag(block, "title"),
       startDate: extractXmlTag(block, "startDate"),
       endDate: extractXmlTag(block, "endDate"),
@@ -125,7 +130,13 @@ export function mapKcisaCultureItem(
 ): CollectedFestival | null {
   const title = stripHtml(item.title);
   const realmName = stripHtml(item.realmName);
-  if (!title || !isFestivalLikeEvent(title, realmName)) {
+  const serviceName = stripHtml(item.serviceName);
+  if (!title || KCISA_NON_FESTIVAL_NOTICE_RE.test(title)) {
+    return null;
+  }
+
+  const isServiceB = serviceName === "행사/축제" || realmName === "행사/축제";
+  if (!isServiceB && !isFestivalLikeEvent(title, realmName)) {
     return null;
   }
 
@@ -213,7 +224,8 @@ export class KcisaCultureCollector implements FestivalCollector {
     const serviceKey = encodeDataGoKrKey(apiKey);
 
     const fetchPage = async (pageNo: number) => {
-      const url = `${ENDPOINT}?serviceKey=${serviceKey}&PageNo=${pageNo}&numOfrows=${PAGE_SIZE}&from=${fromCompact}&to=${toCompact}`;
+      // serviceTp=B 는 문화포털 공식 '행사/축제' 분류로, 일반 상설 연극/전시 대신 축제·행사만 효율적으로 조회합니다.
+      const url = `${ENDPOINT}?serviceKey=${serviceKey}&PageNo=${pageNo}&numOfrows=${PAGE_SIZE}&from=${fromCompact}&to=${toCompact}&serviceTp=B`;
       const response = await fetchWithRetry(
         url,
         { method: "GET", headers: { Accept: "application/json, application/xml" } },
